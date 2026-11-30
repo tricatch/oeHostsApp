@@ -31,7 +31,8 @@ public final class ProxyTab extends JPanel {
         this.ctx = ctx;
         items = new ItemPanel(ctx, new ItemPanel.Spec(Store.Kind.VHOSTS, SyntaxConstants.SYNTAX_STYLE_YAML,
                 ItemFiles.VHOST_EXT, "proxy.sidebar.header", "tooltip.new.vhost", "app.tooltip.import.vhost",
-                "tooltip.delete.vhost", "confirm.delete.vhost", "editor.select.vhost", "proxy.empty", "proxy.sidebar.count", "proxy.search.placeholder"),
+                "tooltip.delete.vhost", "confirm.delete.vhost", "editor.select.vhost", "proxy.empty", "proxy.sidebar.count", "proxy.search.placeholder",
+                "app.select.cleared.vhosts"),
                 new ItemPanel.Hooks() {
                     @Override
                     public ItemPanel.Invalid invalid(String content) {

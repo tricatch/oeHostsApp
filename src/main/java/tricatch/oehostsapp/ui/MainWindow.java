@@ -170,7 +170,7 @@ public final class MainWindow {
      */
     private void screenshots(String prefix) {
         List<Runnable> list = new java.util.ArrayList<>(List.of(() -> hosts.showDirectCmd(true), hosts::showShare,
-                monitor::showSslSettings, () -> PresetsDialog.show(ctx, true)));
+                hosts::showShareWithTemp, hosts::showUrlImport, monitor::showSslSettings, () -> PresetsDialog.show(ctx, true)));
         if (notesShot != null) {
             // Only after an update (lastRunVersion older than this version); fetched on the event thread, a picture only.
             list.add(() -> {

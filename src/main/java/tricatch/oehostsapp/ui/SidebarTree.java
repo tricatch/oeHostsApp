@@ -2,6 +2,8 @@ package tricatch.oehostsapp.ui;
 
 import tricatch.oehostsapp.store.Store;
 import tricatch.oehostsapp.store.Store.Node;
+import tricatch.oehostsapp.web.ShareServer;
+import tricatch.oehostsapp.web.TempShares;
 
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
@@ -42,6 +44,12 @@ public final class SidebarTree extends JPanel {
 
     private final AppContext ctx;
     private final Store.Kind kind;
+
+    /** Left and right padding of the list and of each row (unscaled). */
+    private static final int LIST_PAD_X = 12, ROW_PAD_X = 8;
+    /** How far an item's switch sits from the list's right edge (unscaled) while there is no scroll bar. */
+    private static final int SWITCH_RIGHT = LIST_PAD_X + ROW_PAD_X;
+    private JScrollPane scroll;
     private final Listener listener;
     private final JPanel rows = new JPanel();
     private String activeId;
@@ -75,11 +83,41 @@ public final class SidebarTree extends JPanel {
         setBackground(Color.WHITE);
         rows.setLayout(new BoxLayout(rows, BoxLayout.Y_AXIS));
         rows.setBackground(Color.WHITE);
-        rows.setBorder(Ui.pad(12, 12, 16, 12));
+        rows.setBorder(Ui.pad(12, LIST_PAD_X, 16, LIST_PAD_X));
         JPanel top = new JPanel(new BorderLayout());
         top.setBackground(Color.WHITE);
         top.add(rows, BorderLayout.NORTH);
-        add(Ui.plainScroll(top), BorderLayout.CENTER);
+        scroll = Ui.plainScroll(top);
+        add(scroll, BorderLayout.CENTER);
+    }
+
+    /**
+     * How far (in pixels) the items' switches sit from this list's right edge: the list and row
+     * padding, plus the vertical scroll bar's width while it shows. For things lined up with them.
+     */
+    int switchInset() {
+        JScrollBar bar = scroll.getVerticalScrollBar();
+        return Ui.px(SWITCH_RIGHT) + (bar.isVisible() ? bar.getWidth() : 0);
+    }
+
+    /** Calls {@code r} whenever {@link #switchInset} may have changed (the scroll bar shows, hides or resizes). */
+    void onSwitchInsetChange(Runnable r) {
+        scroll.getVerticalScrollBar().addComponentListener(new java.awt.event.ComponentAdapter() {
+            @Override
+            public void componentShown(java.awt.event.ComponentEvent e) {
+                r.run();
+            }
+
+            @Override
+            public void componentHidden(java.awt.event.ComponentEvent e) {
+                r.run();
+            }
+
+            @Override
+            public void componentResized(java.awt.event.ComponentEvent e) {
+                r.run();
+            }
+        });
     }
 
     public void setActive(String id) {
@@ -135,7 +173,7 @@ public final class SidebarTree extends JPanel {
         Row() {
             super(new BorderLayout(Ui.px(8), 0));
             setOpaque(false);
-            setBorder(Ui.pad(0, 8, 0, 8));
+            setBorder(Ui.pad(0, ROW_PAD_X, 0, ROW_PAD_X));
             setAlignmentX(LEFT_ALIGNMENT);
             setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         }
@@ -210,15 +248,33 @@ public final class SidebarTree extends JPanel {
         center.add(name, "label");
         row.add(icon, BorderLayout.WEST);
         row.add(center, BorderLayout.CENTER);
-        if (it.shared) {
+        // An oeHosts profile with a temporary share URL (TempShares); the tooltip reads the time left when shown.
+        boolean temp = kind == Store.Kind.HOSTS && ShareServer.temp().current(it.id) != null;
+        if (it.shared || temp) {
             // A shared oeHosts profile (ShareServer) shows the share icon before its switch.
             JPanel east = new JPanel();
             east.setLayout(new BoxLayout(east, BoxLayout.X_AXIS));
             east.setOpaque(false);
-            JLabel shared = new JLabel(Ui.icon("share-2", 13, Ui.BC500));
-            shared.setToolTipText(ctx.m("app.share.shared"));
-            east.add(shared);
-            east.add(Box.createHorizontalStrut(Ui.px(6)));
+            if (temp) {
+                JLabel clock = new JLabel(Ui.icon("clock", 13, Ui.BC500)) {
+                    @Override
+                    public String getToolTipText(MouseEvent e) {
+                        TempShares.Share s = ShareServer.temp().current(it.id);
+                        if (s == null) return ctx.m("app.share.temp.ended");
+                        long min = (ShareServer.temp().remaining(s).toSeconds() + 59) / 60;
+                        return ctx.m("app.share.temp.badge", min);
+                    }
+                };
+                clock.setToolTipText("");
+                east.add(clock);
+                east.add(Box.createHorizontalStrut(Ui.px(6)));
+            }
+            if (it.shared) {
+                JLabel shared = new JLabel(Ui.icon("share-2", 13, Ui.BC500));
+                shared.setToolTipText(ctx.m("app.share.shared"));
+                east.add(shared);
+                east.add(Box.createHorizontalStrut(Ui.px(6)));
+            }
             east.add(sw);
             row.add(east, BorderLayout.EAST);
         } else {

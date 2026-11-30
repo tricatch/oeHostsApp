@@ -26,6 +26,33 @@ class StoreTest {
     }
 
     @Test
+    void deselectAllTurnsEverySelectedItemOfOneKindOff() throws Exception {
+        Store s = open();
+        Store.Item a = s.createFrom(Store.Kind.HOSTS, "a", "1.1.1.1 a.test");
+        Store.Item b = s.createFrom(Store.Kind.HOSTS, "b", "2.2.2.2 b.test");
+        Store.Item c = s.createFrom(Store.Kind.HOSTS, "c", "3.3.3.3 c.test");
+        Store.Item v = s.create(Store.Kind.VHOSTS, "en");
+        s.toggleSelected(Store.Kind.HOSTS, a.id);
+        s.toggleSelected(Store.Kind.HOSTS, c.id);
+        s.toggleSelected(Store.Kind.VHOSTS, v.id);
+        String untouched = b.updatedAt;
+        long rev = s.revision();
+
+        assertEquals(2, s.deselectAll(Store.Kind.HOSTS));
+        assertEquals(rev + 1, s.revision(), "saved once");
+        assertFalse(s.hasSelected(Store.Kind.HOSTS));
+        assertEquals(untouched, b.updatedAt, "an item that was off is not touched");
+        assertTrue(s.hasSelected(Store.Kind.VHOSTS), "the other kind keeps its selection");
+        assertFalse(open().hasSelected(Store.Kind.HOSTS));
+
+        // Nothing selected: nothing to save.
+        assertEquals(0, s.deselectAll(Store.Kind.HOSTS));
+        assertEquals(rev + 1, s.revision());
+        assertEquals(1, s.deselectAll(Store.Kind.VHOSTS));
+        assertFalse(s.hasSelected(Store.Kind.VHOSTS));
+    }
+
+    @Test
     void addItemsMatchesFoldersByNameAndKeepsNamesUnique() throws Exception {
         Store s = open();
         Store.Item mine = s.createFrom(Store.Kind.HOSTS, "Dev", "1.1.1.1 a.test");
@@ -33,7 +60,7 @@ class StoreTest {
         Store.Folder team = s.createFolder(Store.Kind.HOSTS);
         s.updateFolder(Store.Kind.HOSTS, team.id, "Team", null);
 
-        s.addItems(Store.Kind.HOSTS, List.of(
+        List<Store.Item> returned = s.addItems(Store.Kind.HOSTS, List.of(
                 new Store.NewItem(null, "Dev", "2.2.2.2 b.test"),
                 new Store.NewFolder("team"),
                 new Store.NewItem("TEAM", " Shared ", "3.3.3.3 c.test"),
@@ -42,6 +69,7 @@ class StoreTest {
 
         assertEquals(List.of("Team", "Empty", "Other"), s.data.hostsFolders.stream().map(f -> f.name).toList());
         List<Store.Item> added = s.data.hosts.subList(1, 4);
+        assertEquals(added, returned);
         assertEquals(List.of("Dev (2)", "Shared", "new hosts"), added.stream().map(i -> i.name).toList());
         assertNull(added.get(0).folderId);
         assertEquals(team.id, added.get(1).folderId);

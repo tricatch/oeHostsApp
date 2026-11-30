@@ -458,11 +458,14 @@ public final class Ui {
         return l;
     }
 
+    /** Left and right padding of {@link #meta} (unscaled). */
+    public static final int META_PAD_X = 14;
+
     /** {@code .oe-sidebar-meta} / {@code .oe-editor-meta}: gray bar at the bottom of a panel. */
     public static JPanel meta() {
         JPanel p = new JPanel(new BorderLayout(px(8), 0));
         p.setBackground(META_BG);
-        p.setBorder(new CompoundBorder(topLine(), pad(0, 14, 0, 14)));
+        p.setBorder(new CompoundBorder(topLine(), pad(0, META_PAD_X, 0, META_PAD_X)));
         p.setPreferredSize(new Dimension(px(10), px(META_H)));
         return p;
     }

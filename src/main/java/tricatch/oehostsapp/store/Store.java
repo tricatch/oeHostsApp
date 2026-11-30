@@ -377,6 +377,20 @@ public final class Store {
         return i;
     }
 
+    /** Turns every selected item of {@code kind} off (as {@link #toggleSelected} would, one by one); saves once. Returns how many. */
+    public int deselectAll(Kind kind) {
+        int n = 0;
+        String now = now();
+        for (Item i : items(kind)) {
+            if (!i.selected) continue;
+            i.selected = false;
+            i.updatedAt = now;
+            n++;
+        }
+        if (n > 0) save();
+        return n;
+    }
+
     /** Turns sharing of an oeHosts profile on or off (not an edit of the profile: updatedAt stays). */
     public Item setShared(String id, boolean shared) {
         Item i = item(Kind.HOSTS, id);
@@ -385,9 +399,9 @@ public final class Store {
         return i;
     }
 
-    /** The content of a shared oeHosts profile, or null when there is none with that id or it is not shared. */
-    public String sharedHostsContent(String id) {
-        for (Item i : data.hosts) if (i.shared && i.id.equals(id)) return i.content;
+    /** A shared oeHosts profile, or null when there is none with that id or it is not shared. */
+    public Item sharedHosts(String id) {
+        for (Item i : data.hosts) if (i.shared && i.id.equals(id)) return i;
         return null;
     }
 
@@ -451,15 +465,15 @@ public final class Store {
         return data.mcpToken;
     }
 
-    /** The content of the shared profile a {@link #shareToken} names, or null when the tag does not match. */
-    public String sharedHostsContentByToken(String token) {
+    /** The shared profile a {@link #shareToken} names, or null when the tag does not match. */
+    public Item sharedHostsByToken(String token) {
         int dash = token.lastIndexOf('-');
         if (dash <= 0 || data.shareKey == null) return null;
         String id = token.substring(0, dash);
         byte[] expected = shareTag(id).getBytes(StandardCharsets.US_ASCII);
         byte[] given = token.substring(dash + 1).getBytes(StandardCharsets.US_ASCII);
         if (!MessageDigest.isEqual(expected, given)) return null;
-        return sharedHostsContent(id);
+        return sharedHosts(id);
     }
 
     private String shareTag(String id) {
@@ -693,9 +707,10 @@ public final class Store {
      * Adds entries read from another app's file after what is stored, in their order, as
      * {@link #mergeParts} adds a backup's items: into folders matched by name (created when first
      * named), a taken name getting a " (n)" suffix, none of them selected. An empty name becomes the
-     * kind's default name. Saves once.
+     * kind's default name. Saves once. Returns the items added, in order.
      */
-    public void addItems(Kind kind, List<? extends NewEntry> add) {
+    public List<Item> addItems(Kind kind, List<? extends NewEntry> add) {
+        List<Item> added = new ArrayList<>();
         for (NewEntry e : add) {
             switch (e) {
                 case NewFolder f -> folderByName(kind, folderName(f.name()));
@@ -703,12 +718,15 @@ public final class Store {
                     String folderId = n.folder() == null ? null : folderByName(kind, folderName(n.folder()));
                     String name = clip(n.name());
                     if (name.isEmpty()) name = kind.defaultName;
-                    items(kind).add(newItem(kind, nextUniqueName(takenNames(kind, folderId, null), name),
-                            n.content() == null ? "" : n.content(), false, folderId));
+                    Item it = newItem(kind, nextUniqueName(takenNames(kind, folderId, null), name),
+                            n.content() == null ? "" : n.content(), false, folderId);
+                    items(kind).add(it);
+                    added.add(it);
                 }
             }
         }
         save();
+        return added;
     }
 
     private static String clip(String name) {

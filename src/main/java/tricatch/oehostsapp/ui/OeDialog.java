@@ -93,6 +93,13 @@ public final class OeDialog extends JDialog {
 
     /** {@code .oe-modal-btn} (green) or {@code .oe-modal-btn-plain}. */
     public JButton button(String text, boolean primary, Runnable action) {
+        JButton b = plainButton(text, primary, action);
+        footer.add(b);
+        return b;
+    }
+
+    /** A {@link #button} that is not put in the footer, for a row inside the body. */
+    public static JButton plainButton(String text, boolean primary, Runnable action) {
         JButton b = new JButton(text);
         b.setFont(Ui.font(Font.BOLD, 13f));
         b.setFocusable(false);
@@ -106,7 +113,6 @@ public final class OeDialog extends JDialog {
             b.putClientProperty("FlatLaf.style", "arc:6; borderColor:#dee2e6; hoverBackground:#f5fbec; hoverBorderColor:#c4e89a");
         }
         b.addActionListener(e -> action.run());
-        footer.add(b);
         return b;
     }
 

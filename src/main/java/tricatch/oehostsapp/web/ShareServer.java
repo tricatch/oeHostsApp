@@ -22,6 +22,9 @@ import java.util.Map;
  *   working under its old URL. Only profiles whose {@link Store.Item#shared} is on are served; a
  *   wrong tag, an unknown id and a profile whose sharing was turned off all answer the same 404, so
  *   ids cannot be probed. oeHub's placeholders are filled in ({@link HostsRules#resolvePlaceholders}).</li>
+ *   <li>a profile under its temporary URL ({@link #TEMP_PATH}, {@link TempShares}), for another
+ *   oeHostsApp's import, whether or not the profile's sharing is on. Both kinds of URL name the
+ *   profile in {@code Content-Disposition} ({@code filename*}, the name plus {@link #NAME_EXT}).</li>
  *   <li>the selected profiles merged ({@link #ACTIVE_PATH}), for oeHosts-Agent.</li>
  *   <li>the phone setup page and the CA's public certificate ({@link PhoneSetup}).</li>
  * </ul>
@@ -33,8 +36,14 @@ import java.util.Map;
 public final class ShareServer {
 
     public static final String PATH = "/hosts/";
+    /** A profile's temporary URL ({@link TempShares}), for another oeHostsApp's import: {@code /temp/<token>/<name>}. */
+    public static final String TEMP_PATH = "/temp/";
     /** The merged hosts of the profiles selected in oeHosts, for oeHosts-Agent. */
     public static final String ACTIVE_PATH = "/active-hosts";
+    /** Extension of the file name in a shared profile's {@code Content-Disposition} (the profile's name before it). */
+    public static final String NAME_EXT = ".oehosts";
+
+    private static final TempShares TEMP = new TempShares(java.time.Clock.systemUTC());
 
     /** An HTTP answer: status, content type, body and extra headers (empty body for HEAD is the carrier's job). */
     public record Reply(int status, String contentType, byte[] body, Map<String, String> headers) {}
@@ -46,6 +55,16 @@ public final class ShareServer {
     /** The store the pages read (set once at start). */
     public static void init(Store s) {
         store = s;
+    }
+
+    /** This run's temporary share URLs. */
+    public static TempShares temp() {
+        return TEMP;
+    }
+
+    /** The temporary URL ({@link #TEMP_PATH}) of {@code token} on {@code host}, the profile's name as {@link Store#shareSlug}. */
+    public static String tempUrl(String host, int port, String token, String name) {
+        return "http://" + host + ":" + port + TEMP_PATH + token + "/" + Store.shareSlug(name);
     }
 
     /** The URL of the selected profiles' merged hosts on this PC (127.0.0.1). */
@@ -89,6 +108,7 @@ public final class ShareServer {
             return r;
         }
         if (path.startsWith(PATH)) return shared(path.substring(PATH.length()));
+        if (path.startsWith(TEMP_PATH)) return temporary(path.substring(TEMP_PATH.length()));
         if (ACTIVE_PATH.equals(path)) {
             List<String> contents;
             synchronized (store) {
@@ -105,15 +125,58 @@ public final class ShareServer {
 
     /** {@code <token>/<name>}: the name is ignored (and may be missing). */
     private static Reply shared(String rest) {
-        String token = rest;
-        int slash = token.indexOf('/');
-        if (slash >= 0) token = token.substring(0, slash);
-        String content;
+        String token = firstSegment(rest);
+        String name, content;
         synchronized (store) {
-            content = store.sharedHostsContentByToken(token);
+            Store.Item it = store.sharedHostsByToken(token);
+            if (it == null) return text(404, "not found\n");
+            name = it.name;
+            content = it.content;
         }
-        if (content == null) return text(404, "not found\n");
-        return text(200, HostsRules.resolvePlaceholders(content));
+        return profile(name, content);
+    }
+
+    /**
+     * {@code <token>/<name>} of a temporary URL: the profile as now stored, whether or not its
+     * permanent sharing is on. An unknown, stopped or expired token and a deleted profile are all 404.
+     */
+    private static Reply temporary(String rest) {
+        String id = TEMP.itemIdFor(firstSegment(rest));
+        if (id == null) return text(404, "not found\n");
+        String name, content;
+        synchronized (store) {
+            Store.Item it = store.find(Store.Kind.HOSTS, id);
+            if (it == null) return text(404, "not found\n");
+            name = it.name;
+            content = it.content;
+        }
+        return profile(name, content);
+    }
+
+    private static String firstSegment(String rest) {
+        int slash = rest.indexOf('/');
+        return slash >= 0 ? rest.substring(0, slash) : rest;
+    }
+
+    /** A shared profile's hosts text, placeholders filled in, its name in {@code Content-Disposition} for an importing app. */
+    private static Reply profile(String name, String content) {
+        Reply r = text(200, HostsRules.resolvePlaceholders(content));
+        r.headers().put("Content-Disposition", "inline; filename*=UTF-8''" + encodeRfc5987(name + NAME_EXT));
+        return r;
+    }
+
+    /** RFC 5987 {@code value-chars}: attr-chars as they are, every other UTF-8 byte as {@code %XX}. */
+    static String encodeRfc5987(String s) {
+        StringBuilder b = new StringBuilder();
+        for (byte x : s.getBytes(StandardCharsets.UTF_8)) {
+            int c = x & 0xff;
+            boolean attr = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+                    || "!#$&+-.^_`|~".indexOf(c) >= 0;
+            if (attr) b.append((char) c);
+            else b.append('%').append(Character.toUpperCase(Character.forDigit(c >> 4, 16)))
+                    .append(Character.toUpperCase(Character.forDigit(c & 15, 16)));
+        }
+        return b.toString();
     }
 
     /**
