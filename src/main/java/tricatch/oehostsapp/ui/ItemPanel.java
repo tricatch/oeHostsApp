@@ -19,7 +19,7 @@ final class ItemPanel {
     /** The screen's message keys, file extension and editor syntax. */
     record Spec(Store.Kind kind, String syntax, String ext, String headerKey, String newKey, String importKey,
                 String deleteKey, String confirmDeleteKey, String selectKey, String emptyKey, String countKey,
-                String searchKey) {}
+                String searchKey, String deselectedKey) {}
 
     /** Why the content may not be stored: the first problem's {@code line} (0-based) and its text. */
     record Invalid(int line, String message) {}
@@ -50,6 +50,9 @@ final class ItemPanel {
     final SidebarTree tree;
     final CodeEditor editor;
     private final JLabel countLabel = Ui.metaText(" ");
+    /** "N selected" and the switch that turns them all off, at the right end of the count bar. */
+    private final JLabel selectedLabel = Ui.metaText(" ");
+    private final Switch deselectAll = new Switch(false, Ui.BC300);
     private final JLabel title;
     final JLabel saveStatus = new JLabel(" ");
     private final JPanel editorCards = new JPanel(new CardLayout());
@@ -95,6 +98,7 @@ final class ItemPanel {
                 }
                 ctx.store(s -> s.toggleSelected(spec.kind(), item.id));
                 tree.render();
+                showSelected();
                 hooks.changed();
             }
 
@@ -217,8 +221,51 @@ final class ItemPanel {
         p.add(searchSplit(), BorderLayout.CENTER);
         JPanel meta = Ui.meta();
         meta.add(countLabel, BorderLayout.WEST);
+        JPanel selection = new JPanel(new GridBagLayout());
+        selection.setOpaque(false);
+        // Lines the switch up with the list's switches above it, also while the list's scroll bar
+        // shows (they move left by its width); the count bar has its own padding already.
+        Runnable align = () -> {
+            int right = Math.max(0, tree.switchInset() - Ui.px(Ui.META_PAD_X));
+            selection.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, right));
+            selection.revalidate();
+        };
+        align.run();
+        tree.onSwitchInsetChange(align);
+        GridBagConstraints c = new GridBagConstraints();
+        c.insets = new Insets(0, 0, 0, Ui.px(6));
+        selection.add(selectedLabel, c);
+        c.insets = new Insets(0, 0, 0, 0);
+        selection.add(deselectAll, c);
+        deselectAll.onChange(on -> {
+            // On only while something is selected, and off while nothing is: a click always turns everything off.
+            if (on) {
+                showSelected();
+                return;
+            }
+            deselectAll();
+        });
+        meta.add(selection, BorderLayout.EAST);
         p.add(meta, BorderLayout.SOUTH);
         return p;
+    }
+
+    /** The count bar's "N selected" and its switch: on while any item is selected, off and disabled while none is. */
+    private void showSelected() {
+        long n = ctx.read(() -> ctx.rawStore().list(spec.kind()).stream().filter(i -> i.selected).count());
+        selectedLabel.setText(ctx.m("app.select.count", n));
+        deselectAll.setOn(n > 0);
+        deselectAll.setEnabled(n > 0);
+        deselectAll.setToolTipText(n > 0 ? ctx.m("app.select.clear.tooltip") : null);
+    }
+
+    /** Turns every selected item off at once (no confirmation; the toast says how many). */
+    private void deselectAll() {
+        Integer n = ctx.store(s -> s.deselectAll(spec.kind()));
+        render();
+        if (n == null) return;
+        hooks.changed();
+        if (n > 0) ctx.toast(ctx.m(spec.deselectedKey(), n));
     }
 
     /**
@@ -318,6 +365,7 @@ final class ItemPanel {
         tree.render();
         int total = ctx.read(() -> ctx.rawStore().list(spec.kind()).size());
         countLabel.setText(ctx.m(spec.countKey(), total));
+        showSelected();
         ((CardLayout) editorCards.getLayout()).show(editorCards, total == 0 ? "empty" : "editor");
         search.refresh();
     }

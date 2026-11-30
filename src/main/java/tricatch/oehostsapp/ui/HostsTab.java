@@ -3,10 +3,12 @@ package tricatch.oehostsapp.ui;
 import tricatch.oehostsapp.chrome.ChromeArgs;
 import tricatch.oehostsapp.chrome.ChromeLauncher;
 import tricatch.oehostsapp.hosts.HostsRules;
+import tricatch.oehostsapp.net.Network;
 import tricatch.oehostsapp.store.LauncherOptions;
 import tricatch.oehostsapp.store.Settings;
 import tricatch.oehostsapp.store.Store;
 import tricatch.oehostsapp.web.ShareServer;
+import tricatch.oehostsapp.web.TempShares;
 
 import javax.swing.*;
 import javax.swing.border.CompoundBorder;
@@ -37,6 +39,8 @@ public final class HostsTab extends JPanel {
     private final Runnable openNetworkTab;
     private final ItemPanel items;
     private final JButton btnShare;
+    /** Draws the list again when the next temporary share URL runs out ({@link #tempChanged}). */
+    private final Timer tempExpiry = new Timer(0, e -> tempChanged());
     private JButton launchBtn;
 
     private final JPanel mergedSection = new JPanel(new BorderLayout(0, Ui.px(4)));
@@ -80,7 +84,8 @@ public final class HostsTab extends JPanel {
 
         items = new ItemPanel(ctx, new ItemPanel.Spec(Store.Kind.HOSTS, null, ItemFiles.HOSTS_EXT,
                 "hosts.sidebar.header", "tooltip.new.profile", "app.tooltip.import.profile", "tooltip.delete.profile",
-                "confirm.delete.profile", "editor.select.profile", "hosts.empty", "hosts.sidebar.count", "hosts.search.placeholder"),
+                "confirm.delete.profile", "editor.select.profile", "hosts.empty", "hosts.sidebar.count", "hosts.search.placeholder",
+                "app.select.cleared.hosts"),
                 new ItemPanel.Hooks() {
                     @Override
                     public ItemPanel.Invalid invalid(String content) {
@@ -101,6 +106,7 @@ public final class HostsTab extends JPanel {
                     }
                 });
         items.ownImportLabel("app.import.oehosts.menu");
+        items.addImportSource("app.import.url.menu", this::showUrlImport);
         items.addImportSource("app.import.switchhosts.folder.menu",
                 () -> SwitchHostsImport.fromFolder(ctx, this, items::flush, items::imported),
                 () -> tricatch.oehostsapp.hosts.SwitchHostsFolder.defaultFolder() != null, "app.import.switchhosts.folder.notfound");
@@ -643,10 +649,30 @@ public final class HostsTab extends JPanel {
         share();
     }
 
+    /** Screenshot mode: the share dialog while the open profile has a temporary URL (made for the picture). */
+    void showShareWithTemp() {
+        Store.Item active = items.active();
+        if (active == null) return;
+        ShareServer.temp().create(active.id);
+        tempChanged();
+        share();
+    }
+
+    /** The import menu's "another oeHostsApp (URL)" (also used by MainWindow's screenshot mode). */
+    void showUrlImport() {
+        UrlImportDialog.open(ctx, items::flush, it -> {
+            items.imported();
+            items.activate(it.id);
+        });
+    }
+
     /**
-     * Sharing of the open profile for hosts managers: a switch, the URL the proxy service
-     * (ShareServer's pages) serves it at (with a choice of this PC's addresses), and
-     * Copy. Turning the switch on or off takes effect at once.
+     * Sharing of the open profile. Above, for hosts managers: a switch, the URL the proxy service
+     * (ShareServer's pages) serves it at (with a choice of this PC's addresses), and Copy; turning
+     * the switch on or off takes effect at once. Below, for another oeHostsApp's import: the
+     * profile's temporary URL ({@link TempShares}, 30 minutes, independent of the switch above), laid
+     * out the same way: its own switch (on makes a new URL and copies it, off stops it), the URL, the
+     * time left and Copy. The address choice at the top serves both.
      */
     private void share() {
         Store.Item active = items.active();
@@ -657,6 +683,7 @@ public final class HostsTab extends JPanel {
         String token = ctx.store(s -> s.shareToken(id));
         if (token == null) return;
         String url = ShareServer.url(port, token, active.name);
+        TempShares temp = ShareServer.temp();
         OeDialog.open(ctx, ctx.m("app.share.title", active.name), d -> {
             Switch sw = new Switch(active.shared, Ui.BC500);
             JLabel swLabel = new JLabel(ctx.m("app.share.switch"));
@@ -673,16 +700,27 @@ public final class HostsTab extends JPanel {
 
             JComponent desc = OeDialog.note(ctx.m("app.share.desc"));
             Dialogs.fixWidth(desc, 580);
-            List<JComponent> parts = new ArrayList<>(List.of(desc, swRow));
-            // On the network too: the URL can name this PC by one of its addresses, for a hosts
-            // manager or an agent on another machine. 127.0.0.1 stays the default.
-            JComboBox<String> host = null;
+            List<JComponent> parts = new ArrayList<>();
+            // On the network too: the URLs can name this PC by one of its addresses, for a hosts
+            // manager, an agent or another oeHostsApp on another machine. 127.0.0.1 stays the default.
+            // At the top, above both sections: it serves the temporary URL too, which works while
+            // the permanent sharing switch (and so the section below it) is off.
             List<String> hosts = ShareServer.urlHosts();
+            // The temporary URL's box; filled in by syncTemp below.
+            JTextArea tempField = OeDialog.script("");
+            tempField.setLineWrap(false);
+            tempField.setColumns(0);
+            String[] hostNow = {Network.LOOPBACK};
+            Runnable[] syncTemp = {() -> {}};
             if (hosts.size() > 1) {
                 JComboBox<String> h = Ui.combo();
                 for (String a : hosts) h.addItem(a);
                 SettingsKit.addressNames(ctx, h);
-                h.addActionListener(e -> urlField.setText(ShareServer.url(String.valueOf(h.getSelectedItem()), port, token, active.name)));
+                h.addActionListener(e -> {
+                    hostNow[0] = String.valueOf(h.getSelectedItem());
+                    urlField.setText(ShareServer.url(hostNow[0], port, token, active.name));
+                    syncTemp[0].run();
+                });
                 JLabel hostLabel = new JLabel(ctx.m("app.share.host"));
                 hostLabel.setFont(Ui.font(Font.BOLD, 12.5f));
                 hostLabel.setForeground(Ui.MUTED);
@@ -691,9 +729,52 @@ public final class HostsTab extends JPanel {
                 hostRow.add(hostLabel);
                 hostRow.add(h);
                 parts.add(hostRow);
-                host = h;
+                parts.add(SettingsKit.line());
             }
+            parts.add(desc);
+            parts.add(swRow);
             parts.add(urlField);
+            JButton copy = OeDialog.plainButton(ctx.m("app.share.copy"), true, () -> {
+                OeDialog.copy(urlField.getText());
+                ctx.toast(ctx.m("app.share.copied"));
+            });
+            copyIcon(copy);
+            parts.add(buttonRow(null, copy));
+
+            // ── The temporary URL, below a line, laid out like the section above ──
+            parts.add(SettingsKit.line());
+            JComponent tempDesc = OeDialog.note(ctx.m("app.share.temp.desc"));
+            Dialogs.fixWidth(tempDesc, 580);
+            parts.add(tempDesc);
+            Switch tempSw = new Switch(false, Ui.BC500);
+            JLabel tempSwLabel = new JLabel(ctx.m("app.share.temp.switch"));
+            tempSwLabel.setFont(Ui.font(Font.BOLD, 13f));
+            JPanel tempSwRow = new JPanel(new FlowLayout(FlowLayout.LEFT, Ui.px(8), 0));
+            tempSwRow.setOpaque(false);
+            tempSwRow.add(tempSw);
+            tempSwRow.add(tempSwLabel);
+            parts.add(tempSwRow);
+            parts.add(tempField);
+            JLabel remaining = Ui.metaText(" ");
+            JButton tempCopy = OeDialog.plainButton(ctx.m("app.share.copy"), true, () -> {
+                OeDialog.copy(tempField.getText());
+                ctx.toast(ctx.m("app.share.copied"));
+            });
+            copyIcon(tempCopy);
+            parts.add(buttonRow(remaining, tempCopy));
+            // On: a new URL (always a new token), copied at once. Off: stopped now.
+            tempSw.onChange(on -> {
+                if (on) {
+                    TempShares.Share s = temp.create(id);
+                    OeDialog.copy(ShareServer.tempUrl(hostNow[0], port, s.token(), active.name));
+                    ctx.toast(ctx.m("app.share.temp.created"));
+                } else {
+                    temp.stop(id);
+                }
+                tempChanged();
+                syncTemp[0].run();
+            });
+
             if (tricatch.oehostsapp.proxy.ForwardProxy.state() == tricatch.oehostsapp.proxy.ForwardProxy.State.FAILED) {
                 JComponent w = OeDialog.warn(ctx.m("app.share.server.failed", port,
                         String.valueOf(tricatch.oehostsapp.proxy.ForwardProxy.error())), null);
@@ -701,17 +782,32 @@ public final class HostsTab extends JPanel {
                 parts.add(w);
             }
             d.body(OeDialog.stack(12, parts.toArray(new JComponent[0])));
-
-            JButton copy = d.button(ctx.m("app.share.copy"), true, () -> {
-                OeDialog.copy(urlField.getText());
-                ctx.toast(ctx.m("app.share.copied"));
-            });
             d.button(ctx.m("btn.close"), false, d::dispose);
-            JComboBox<String> hostChoice = host;
+
+            // The time left is worked out from the share's end each second; at zero the switch goes
+            // off by itself and the box empties (an ended URL is never shown again).
+            syncTemp[0] = () -> {
+                TempShares.Share s = temp.current(id);
+                tempSw.setOn(s != null);
+                tempField.setEnabled(s != null);
+                tempCopy.setEnabled(s != null);
+                tempField.setText(s == null ? " " : ShareServer.tempUrl(hostNow[0], port, s.token(), active.name));
+                remaining.setText(s == null ? " " : ctx.m("app.share.temp.remaining", TempShares.format(temp.remaining(s))));
+            };
+            Timer tick = new Timer(1000, e -> syncTemp[0].run());
+            d.addWindowListener(new java.awt.event.WindowAdapter() {
+                @Override
+                public void windowClosed(java.awt.event.WindowEvent e) {
+                    tick.stop();
+                }
+            });
+            tick.start();
+            syncTemp[0].run();
+
+            // The switch is about the permanent URL only; the address choice also serves the temporary one.
             Runnable sync = () -> {
                 urlField.setEnabled(sw.isOn());
                 copy.setEnabled(sw.isOn());
-                if (hostChoice != null) hostChoice.setEnabled(sw.isOn());
             };
             sw.onChange(on -> {
                 Store.Item r = ctx.store(s -> s.setShared(id, on));
@@ -723,6 +819,39 @@ public final class HostsTab extends JPanel {
             });
             sync.run();
         });
+    }
+
+    /** The copy icon before a green "Copy URL" button's label, in the label's color (grayed while disabled). */
+    private static void copyIcon(JButton b) {
+        b.setIcon(Ui.icon("copy", 14, b.getForeground()));
+        b.setIconTextGap(Ui.px(6));
+    }
+
+    /** {@code left} (may be null) at the left end, {@code buttons} right-aligned. */
+    private static JPanel buttonRow(JComponent left, JButton... buttons) {
+        JPanel row = new JPanel(new BorderLayout());
+        row.setOpaque(false);
+        if (left != null) row.add(left, BorderLayout.WEST);
+        JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, Ui.px(6), 0));
+        right.setOpaque(false);
+        for (JButton b : buttons) right.add(b);
+        row.add(right, BorderLayout.EAST);
+        return row;
+    }
+
+    /**
+     * A temporary URL was made or stopped: the list shows which profiles have one, and draws itself
+     * again when the next one runs out (the list does not watch the clock otherwise).
+     */
+    private void tempChanged() {
+        items.tree.render();
+        tempExpiry.stop();
+        tempExpiry.setRepeats(false);
+        java.time.Instant next = ShareServer.temp().nextExpiry();
+        if (next == null) return;
+        long ms = java.time.Duration.between(java.time.Instant.now(), next).toMillis() + 500;
+        tempExpiry.setInitialDelay((int) Math.max(500, Math.min(Integer.MAX_VALUE, ms)));
+        tempExpiry.start();
     }
 
     // ── Rules and previews ──────────────────────────────────────

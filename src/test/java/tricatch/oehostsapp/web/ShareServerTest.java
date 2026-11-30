@@ -1,5 +1,6 @@
 package tricatch.oehostsapp.web;
 
+import tricatch.oehostsapp.hosts.UrlImport;
 import tricatch.oehostsapp.net.Network;
 import tricatch.oehostsapp.Messages;
 import tricatch.oehostsapp.proxy.ForwardProxy;
@@ -87,13 +88,13 @@ class ShareServerTest {
 
         // Survives a reload of the data file, with the same token.
         s.setShared(a.id, true);
-        assertNotNull(Store.open(dir.resolve("data.json")).sharedHostsContentByToken(ta));
+        assertNotNull(Store.open(dir.resolve("data.json")).sharedHostsByToken(ta));
         // The key is not part of a backup, and another installation (another key) refuses the token.
         assertFalse(s.exportParts(true, true, true).toString().contains(s.data.shareKey));
         Store other = Store.open(dir.resolve("other.json"));
         other.restoreParts(s.exportParts(true, false, false), true, false, false);
         other.shareToken(a.id);
-        assertNull(other.sharedHostsContentByToken(ta));
+        assertNull(other.sharedHostsByToken(ta));
 
         // A non-loopback Host header (DNS rebinding) is refused.
         assertTrue(raw(port, "GET /hosts/" + ta + " HTTP/1.1\r\nHost: evil.example:" + port
@@ -226,6 +227,70 @@ class ShareServerTest {
         assertEquals(200, get("http://127.0.0.1:" + port + PhoneSetup.PAGE_PATH).statusCode());
         assertEquals(200, get(ShareServer.activeUrl(ip, port)).statusCode());
         assertEquals(200, get(ShareServer.activeUrl(port)).statusCode());
+    }
+
+    @Test
+    void servesTemporaryUrlsWhateverTheSharingSwitch() throws Exception {
+        Store s = Store.open(dir.resolve("data.json"));
+        Store.Item a = s.createFrom(Store.Kind.HOSTS, "개발 서버 #1", "${PROXY_SVR} api.example.test\n");
+        int port = startService(s);
+        TempShares t = ShareServer.temp();
+        try {
+            TempShares.Share share = t.create(a.id);
+            assertTrue(share.token().matches("[0-9a-hjkmnp-tv-z]{16}"), share.token());
+            String url = ShareServer.tempUrl("127.0.0.1", port, share.token(), a.name);
+            assertEquals("http://127.0.0.1:" + port + "/temp/" + share.token() + "/개발_서버_1", url);
+
+            // Served although the profile's sharing switch is off; named in Content-Disposition.
+            assertFalse(a.shared);
+            HttpResponse<String> r = get(url);
+            assertEquals(200, r.statusCode());
+            assertEquals("127.0.0.1 api.example.test\n", r.body());
+            assertEquals("inline; filename*=UTF-8''%EA%B0%9C%EB%B0%9C%20%EC%84%9C%EB%B2%84%20#1.oehosts",
+                    r.headers().firstValue("Content-Disposition").orElse(null));
+
+            // Another oeHostsApp's import reads it, name and all.
+            UrlImport.Profile p = UrlImport.fetch(UrlImport.client(), UrlImport.parse(url));
+            assertEquals("개발 서버 #1", p.name());
+            assertEquals("127.0.0.1 api.example.test\n", p.content());
+
+            // A new one replaces it; a stopped one is 404, like an unknown token.
+            TempShares.Share again = t.create(a.id);
+            assertNotEquals(share.token(), again.token());
+            assertEquals(404, get(url).statusCode());
+            UrlImport.FailedException e = assertThrows(UrlImport.FailedException.class,
+                    () -> UrlImport.fetch(UrlImport.client(), UrlImport.parse(url)));
+            assertEquals(UrlImport.Failure.EXPIRED, e.failure);
+            String url2 = ShareServer.tempUrl("127.0.0.1", port, again.token(), a.name);
+            assertEquals(200, get(url2).statusCode());
+            t.stop(a.id);
+            assertEquals(404, get(url2).statusCode());
+            assertEquals(404, get("http://127.0.0.1:" + port + "/temp/nope").statusCode());
+
+            // A deleted profile is 404 too.
+            TempShares.Share last = t.create(a.id);
+            s.delete(Store.Kind.HOSTS, a.id);
+            assertEquals(404, get(ShareServer.tempUrl("127.0.0.1", port, last.token(), "x")).statusCode());
+        } finally {
+            t.stop(a.id);
+        }
+    }
+
+    @Test
+    void permanentUrlsNameTheProfileToo() throws Exception {
+        Store s = Store.open(dir.resolve("data.json"));
+        Store.Item a = s.createFrom(Store.Kind.HOSTS, "dev", "1.1.1.1 a.test\n");
+        s.setShared(a.id, true);
+        int port = startService(s);
+        String url = ShareServer.url(port, s.shareToken(a.id), a.name);
+        HttpResponse<String> r = get(url);
+        assertEquals(200, r.statusCode());
+        assertEquals("inline; filename*=UTF-8''dev.oehosts", r.headers().firstValue("Content-Disposition").orElse(null));
+        assertEquals("dev", UrlImport.fetch(UrlImport.client(), UrlImport.parse(url)).name());
+        s.setShared(a.id, false);
+        UrlImport.FailedException e = assertThrows(UrlImport.FailedException.class,
+                () -> UrlImport.fetch(UrlImport.client(), UrlImport.parse(url)));
+        assertEquals(UrlImport.Failure.GONE, e.failure);
     }
 
     /** A share URL without the trailing name. */

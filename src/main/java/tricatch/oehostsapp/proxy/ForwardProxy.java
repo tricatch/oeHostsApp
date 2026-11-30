@@ -283,11 +283,18 @@ public final class ForwardProxy {
         return res;
     }
 
+    /** Header of the 403 for a device that is not allowed: {@code pending} (not answered yet on this PC) or {@code denied}. */
+    public static final String ACCESS_HEADER = "X-OeHosts-Access";
+
     /** The 403 for a device that is not allowed: waiting for the answer on this PC, or refused there. */
     private static HttpResponse refused(HttpRequest req, ClientAccess.Decision d) {
         Map<String, String> m = Messages.of(PhoneSetup.lang(req.headers().get(HttpHeaderNames.ACCEPT_LANGUAGE)));
-        String key = d == ClientAccess.Decision.DENIED ? "app.access.page.denied" : "app.access.page.pending";
-        return plain(req, 403, m.getOrDefault(key, key) + "\n");
+        boolean denied = d == ClientAccess.Decision.DENIED;
+        String key = denied ? "app.access.page.denied" : "app.access.page.pending";
+        HttpResponse res = plain(req, 403, m.getOrDefault(key, key) + "\n");
+        // Tells another oeHostsApp importing a shared profile (hosts.UrlImport) which of the two it is.
+        res.headers().set(ACCESS_HEADER, denied ? "denied" : "pending");
+        return res;
     }
 
     private static HttpResponse plain(HttpRequest req, int status, String body) {
