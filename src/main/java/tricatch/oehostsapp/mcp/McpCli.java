@@ -305,7 +305,7 @@ public final class McpCli {
         List<String> required = new ArrayList<>();
         for (JsonNode r : tool.path("inputSchema").path("required")) required.add(r.asText());
         b.append("usage: java -jar oehostsapp.jar ").append(command);
-        for (String r : required) b.append(" --").append(option(r)).append(' ').append(r.toUpperCase(Locale.ROOT));
+        for (String r : required) b.append(' ').append(optionWord(r, props.path(r)));
         if (props.size() > required.size()) b.append(" [OPTIONS]");
         b.append("\n\n").append(tool.path("title").asText("")).append("\n\n");
         b.append(tool.path("description").asText("")).append('\n');
@@ -313,9 +313,7 @@ public final class McpCli {
             b.append("\nOptions:\n");
             List<String[]> rows = new ArrayList<>();
             for (Map.Entry<String, JsonNode> e : props.properties()) {
-                String type = e.getValue().path("type").asText("string");
-                String left = "--" + option(e.getKey())
-                        + ("boolean".equals(type) ? "" : " " + ("integer".equals(type) ? "N" : e.getKey().toUpperCase(Locale.ROOT)));
+                String left = optionWord(e.getKey(), e.getValue());
                 String right = e.getValue().path("description").asText("")
                         + (required.contains(e.getKey()) ? " (required)" : "");
                 rows.add(new String[] {left, right});
@@ -328,6 +326,20 @@ public final class McpCli {
                     .append(' ').append(required.get(0).toUpperCase(Locale.ROOT)).append('\n');
         }
         return b.toString();
+    }
+
+    /**
+     * How help writes an option as {@link #arguments} reads it: {@code --name VALUE}, {@code --name N},
+     * or for a boolean {@code --name[=false]} (alone it is true; a separate "true"/"false" word is refused).
+     */
+    private static String optionWord(String property, JsonNode schema) {
+        String type = schema.path("type").asText("string");
+        String o = "--" + option(property);
+        return switch (type) {
+            case "boolean" -> o + "[=false]";
+            case "integer" -> o + " N";
+            default -> o + " " + property.toUpperCase(Locale.ROOT);
+        };
     }
 
     // ── The MCP server ────────────────────────────────────────
