@@ -65,6 +65,8 @@ public final class MainWindow {
         w.select(0);
         if (maximized) frame.setExtendedState(frame.getExtendedState() | Frame.MAXIMIZED_BOTH);
         frame.setVisible(true);
+        // macOS + OpenJDK: a Korean (CJK) input method can swallow every mouse press; say so on screen.
+        ImeClickGuard.install(frame, () -> shown.ctx.m("app.ime.click.blocked"));
         // Another device's first request to the proxy service asks here (on the proxy's thread).
         tricatch.oehostsapp.proxy.ClientAccess.setAsker(r -> SwingUtilities.invokeLater(() -> askAccess(r)));
         String shot = System.getProperty("oehostsapp.shot");

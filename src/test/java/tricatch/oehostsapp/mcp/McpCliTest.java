@@ -108,6 +108,19 @@ class McpCliTest {
         assertTrue(stdout.contains("--limit N"));
         assertEquals(McpCli.OK, run("help", "get-traffic"), stderr);
         assertTrue(stdout.contains("--id ID"));
+        // A boolean is written the way it is read: alone for true, =false for false.
+        assertEquals(McpCli.OK, run("help", "select-hosts-profile"), stderr);
+        assertTrue(stdout.contains("usage: java -jar oehostsapp.jar select-hosts-profile --id ID --selected[=false]\n"), stdout);
+        assertTrue(stdout.contains("  --selected[=false]"), stdout);
+        assertFalse(stdout.contains("SELECTED"), stdout);
+    }
+
+    @Test
+    void booleanOptionsReadAloneOrWithEquals() throws Exception {
+        JsonNode tool = JSON.readTree("{\"name\":\"select_hosts_profile\",\"inputSchema\":{\"type\":\"object\","
+                + "\"properties\":{\"id\":{\"type\":\"string\"},\"selected\":{\"type\":\"boolean\"}},\"required\":[\"id\",\"selected\"]}}");
+        assertTrue(McpCli.arguments(tool, List.of("--id", "a", "--selected")).path("selected").asBoolean());
+        assertFalse(McpCli.arguments(tool, List.of("--id", "a", "--selected=false")).path("selected").asBoolean(true));
     }
 
     @Test

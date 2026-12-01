@@ -42,6 +42,10 @@ public final class Ui {
     public static final Color DANGER_BG = new Color(0xffeef0);
     public static final Color NAV_BORDER = new Color(0x8ec45a);
     public static final Color GUIDE = new Color(0xd5d7cf);
+    /** Warning banner (Bootstrap warning): background, text, border. */
+    public static final Color WARN_BG = new Color(0xfff3cd);
+    public static final Color WARN_TEXT = new Color(0x664d03);
+    public static final Color WARN_BORDER = new Color(0xffda6a);
 
     /** 2.6rem panel headers, 1.9rem meta bars (16px rem). */
     public static final int HEADER_H = 42;
