@@ -50,6 +50,15 @@ public final class Settings {
     }
 
     /**
+     * The Network tab's Rewrite: its switch and the rules as typed (oe-proxy's {@code RewriteRules}
+     * YAML), put in force by {@code proxy.Rewrite}.
+     */
+    public static class Rewrite {
+        public boolean enabled;
+        public String rules = "";
+    }
+
+    /**
      * The MCP server for AI coding tools ({@code mcp.McpServer}): on by default, read-only, and only
      * on 127.0.0.1; a client needs the access token ({@code Store.Data.mcpToken}, kept out of the
      * settings so a backup never carries it), which only this PC's settings screen shows.
@@ -170,6 +179,7 @@ public final class Settings {
     public ForwardProxy fwdproxy = new ForwardProxy();
     public ReverseProxy reverseProxy = new ReverseProxy();
     public SslProxy sslProxy = new SslProxy();
+    public Rewrite rewrite = new Rewrite();
     public Mcp mcp = new Mcp();
     public PresetList userAgentPresets = new PresetList();
     public PresetList openUrlPresets = new PresetList();
@@ -193,6 +203,8 @@ public final class Settings {
         if (reverseProxy == null) reverseProxy = new ReverseProxy();
         if (sslProxy == null) sslProxy = new SslProxy();
         if (sslProxy.domains == null) sslProxy.domains = "";
+        if (rewrite == null) rewrite = new Rewrite();
+        if (rewrite.rules == null) rewrite.rules = "";
         if (mcp == null) mcp = new Mcp();
         if (userAgentPresets == null) userAgentPresets = new PresetList();
         if (openUrlPresets == null) openUrlPresets = new PresetList();

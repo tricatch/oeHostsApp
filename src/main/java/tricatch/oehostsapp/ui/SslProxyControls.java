@@ -73,7 +73,7 @@ final class SslProxyControls {
         return menu;
     }
 
-    private void addDomain(String host) {
+    void addDomain(String host) {
         String name = host.toLowerCase(java.util.Locale.ROOT);
         if (name.endsWith(".")) name = name.substring(0, name.length() - 1);
         String added = name;

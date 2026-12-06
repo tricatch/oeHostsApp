@@ -5,6 +5,7 @@ import tricatch.oehostsapp.mcp.Traffic;
 import tricatch.oehostsapp.proxy.DecryptedRequests;
 import tricatch.oehostsapp.proxy.ForwardMonitor;
 import tricatch.oehostsapp.proxy.ProxyMonitor;
+import tricatch.oehostsapp.proxy.Rewrite;
 import tricatch.oehostsapp.store.Store;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -94,6 +95,30 @@ public final class MonitorTab extends JPanel {
         long bodyBytes;
         boolean bodiesDropped;
 
+        // Of the reverse proxy's rows only: what Rewrite changed (REQ_REWRITE / RES_REWRITE).
+        /** The headers as sent upstream / to the client after Rewrite, or null when it changed none. */
+        List<String> reqSent, resSent;
+        /** The Rewrite rules that applied, in order, without repeats. */
+        final java.util.LinkedHashSet<String> rewriteRules = new java.util.LinkedHashSet<>();
+        /** Why a rule's body was not sent ({@code RewriteRules.N_*}), or null. */
+        String rewriteNote;
+        /** Rewrite answered the request itself: it never went upstream. */
+        boolean mocked;
+
+        boolean rewritten() {
+            return !rewriteRules.isEmpty();
+        }
+
+        /** The request headers as they went upstream. */
+        List<String> reqShown() {
+            return reqSent != null ? reqSent : reqHeaders;
+        }
+
+        /** The response headers as they went to the client. */
+        List<String> resShown() {
+            return resSent != null ? resSent : resHeaders;
+        }
+
         Row(String rid) {
             this.rid = rid;
         }
@@ -144,6 +169,7 @@ public final class MonitorTab extends JPanel {
     private boolean recording = true;
     private Runnable gotoCa = () -> {};
     private final SslProxyControls ssl;
+    private final RewriteControls rewrite;
 
     public MonitorTab(AppContext ctx) {
         super(new BorderLayout());
@@ -151,6 +177,7 @@ public final class MonitorTab extends JPanel {
         sortByName = ctx.settings(st -> st.monitor.sortByName);
         alignValues = ctx.settings(st -> st.monitor.alignValues);
         ssl = new SslProxyControls(ctx, () -> gotoCa.run());
+        rewrite = new RewriteControls(ctx, ssl::addDomain);
         table = new JTable(model) {
             @Override
             public String getToolTipText(java.awt.event.MouseEvent e) {
@@ -186,6 +213,8 @@ public final class MonitorTab extends JPanel {
                 setFont(c == 2 || c == 6 ? Ui.mono(12f) : t.getFont());
                 setForeground(r < visible.size() && visible.get(r).tunnel ? TUNNEL_TEXT : Ui.TEXT);
                 if (c == 5 && v instanceof Integer code) setForeground(code >= 500 ? Ui.DANGER : code >= 400 ? new Color(0xb8860b) : Ui.BC700);
+                // A request or response Rewrite changed: marked in front of its path.
+                setIcon(c == 2 && r < visible.size() && visible.get(r).rewritten() ? Ui.icon("replace", 13, Ui.BC700) : null);
                 setHorizontalAlignment(c >= 4 ? RIGHT : LEFT);
                 return this;
             }
@@ -208,12 +237,12 @@ public final class MonitorTab extends JPanel {
             // The menu's trigger is the press on macOS and Linux, the release on Windows.
             @Override
             public void mousePressed(java.awt.event.MouseEvent e) {
-                if (e.isPopupTrigger()) tunnelMenu(e);
+                if (e.isPopupTrigger()) rowMenu(e);
             }
 
             @Override
             public void mouseReleased(java.awt.event.MouseEvent e) {
-                if (e.isPopupTrigger()) tunnelMenu(e);
+                if (e.isPopupTrigger()) rowMenu(e);
             }
         };
         table.addMouseListener(menu);
@@ -241,6 +270,10 @@ public final class MonitorTab extends JPanel {
         ssl.openSettings();
     }
 
+    void showRewriteSettings() {
+        rewrite.open(null);
+    }
+
     private JComponent emptyPanel() {
         JPanel p = new JPanel(new GridBagLayout());
         p.setBackground(Color.WHITE);
@@ -250,12 +283,53 @@ public final class MonitorTab extends JPanel {
         return p;
     }
 
-    private void tunnelMenu(java.awt.event.MouseEvent e) {
+    /**
+     * The right-click menu of a row: a tunnel's adds its domain to the SSL proxy; a request that
+     * passed oe-proxy makes a Rewrite rule from it; Rewrite cannot change what the proxy service
+     * relays itself, which its rows say.
+     */
+    private void rowMenu(java.awt.event.MouseEvent e) {
         int r = table.rowAtPoint(e.getPoint());
-        if (r < 0 || r >= visible.size() || !visible.get(r).tunnel) return;
+        if (r < 0 || r >= visible.size()) return;
         table.setRowSelectionInterval(r, r);
         Row x = visible.get(r);
-        ssl.domainMenu(x.host, x.port).show(table, e.getX(), e.getY());
+        JPopupMenu menu;
+        if (x.tunnel) {
+            menu = ssl.domainMenu(x.host, x.port);
+            menu.addSeparator();
+            menu.add(menuItem(ctx.m("app.rewrite.menu.tunnel"), false, null));
+        } else if (x.forward) {
+            menu = new JPopupMenu();
+            menu.add(menuItem(ctx.m("app.rewrite.menu.forward"), false, null));
+        } else {
+            menu = new JPopupMenu();
+            String draftable = "-".equals(x.method) || "-".equals(x.host) ? null : x.method;
+            menu.add(menuItem(ctx.m("app.rewrite.menu.new"), draftable != null,
+                    () -> rewrite.open(Rewrite.draft(x.method, x.host, x.path, null))));
+            String body = responseText(x);
+            menu.add(menuItem(ctx.m("app.rewrite.menu.body"), draftable != null && body != null,
+                    () -> rewrite.open(Rewrite.draft(x.method, x.host, x.path, body))));
+            if (x.rewritten()) {
+                menu.addSeparator();
+                menu.add(menuItem(ctx.m("app.rewrite.menu.edit"), true, () -> rewrite.open(null)));
+            }
+        }
+        menu.show(table, e.getX(), e.getY());
+    }
+
+    private JMenuItem menuItem(String text, boolean enabled, Runnable action) {
+        JMenuItem item = new JMenuItem(text, Ui.icon("replace", 14, enabled ? Ui.BC700 : Ui.NAV_ICON_DISABLED));
+        item.putClientProperty("FlatLaf.style", "selectionInsets:0,6,0,6; selectionArc:6;"
+                + " selectionBackground:#dff2b8; selectionForeground:#3a6b10");
+        item.setEnabled(enabled);
+        if (action != null) item.addActionListener(ev -> action.run());
+        return item;
+    }
+
+    /** The row's response body as text for a new rule, or null when there is none, it is not text or too large. */
+    private static String responseText(Row x) {
+        if (x.resBody == null || x.resBody.length == 0 || x.resBody.length > Rewrite.MAX_DRAFT_BODY) return null;
+        return ProxyMonitor.bodyText(x.resBody, x.resShown());
     }
 
     private JComponent buildDetail() {
@@ -354,6 +428,7 @@ public final class MonitorTab extends JPanel {
         p.add(filterBtn);
         p.add(Box.createHorizontalStrut(Ui.px(8))); // sets the SSL proxy's group apart
         p.add(ssl.panel);
+        p.add(rewrite.panel);
         return p;
     }
 
@@ -453,7 +528,10 @@ public final class MonitorTab extends JPanel {
 
     /** Called when the monitor tab is shown or hidden. */
     void setVisibleTab(boolean v) {
-        if (v) ssl.refresh(); // the CA may have been registered since
+        if (v) {
+            ssl.refresh(); // the CA may have been registered since
+            rewrite.refresh(); // and the SSL proxy's domains or the vhosts changed
+        }
     }
 
     private void showCard() {
@@ -482,7 +560,7 @@ public final class MonitorTab extends JPanel {
             out.add(new Traffic.Entry(r.rid, !r.forward, r.tunnel, r.decryptedWithoutRequest,
                     r.reqTs, r.resTs, r.endTs, r.method, r.host, r.path, url(r), r.client, r.code,
                     r.failure == null ? null : r.failure.name().toLowerCase(java.util.Locale.ROOT),
-                    List.copyOf(r.reqHeaders), List.copyOf(r.resHeaders), r.reqBody, r.resBody,
+                    List.copyOf(r.reqShown()), List.copyOf(r.resShown()), r.reqBody, r.resBody,
                     r.reqTooLarge, r.resTooLarge, r.bodiesDropped, r.sent(), r.received(), List.copyOf(r.ws)));
         }
         return new Traffic.Snapshot(recording, out);
@@ -573,11 +651,22 @@ public final class MonitorTab extends JPanel {
             case RES_HEADER -> {
                 r.resTs = e.timestamp();
                 r.resHeaders = e.headers();
-                String[] p = e.headers().isEmpty() ? new String[0] : e.headers().get(0).split(" ");
-                try {
-                    if (p.length >= 2) r.code = Integer.parseInt(p[1]);
-                } catch (NumberFormatException ignored) {
-                    // leave the code empty
+                // Events arrive in any order: a status Rewrite sent wins over the upstream's.
+                if (r.resSent == null) r.code = statusCode(e.headers(), r.code);
+            }
+            case REQ_REWRITE -> {
+                r.reqSent = e.headers();
+                r.rewriteRules.addAll(e.rules());
+            }
+            case RES_REWRITE -> {
+                r.resSent = e.headers();
+                r.code = statusCode(e.headers(), r.code);
+                r.rewriteRules.addAll(e.rules());
+                r.rewriteNote = e.note();
+                if (e.mocked()) {
+                    // No upstream response: the answer is the one Rewrite made.
+                    r.mocked = true;
+                    if (r.resTs == 0) r.resTs = e.timestamp();
                 }
             }
             case REQ_BODY -> setBodies(r, e.body(), r.resBody);
@@ -588,6 +677,16 @@ public final class MonitorTab extends JPanel {
                 r.ws.add(TIME.format(new Date(e.timestamp())) + "  " + ("REQ".equals(e.wsDirection()) ? "→" : "←")
                         + "  " + (binary ? ctx.m("app.monitor.binary.body", e.body() == null ? 0 : e.body().length) : text));
             }
+        }
+    }
+
+    /** The status code of a status line's headers, or {@code fallback}. */
+    private static Integer statusCode(List<String> headers, Integer fallback) {
+        String[] p = headers.isEmpty() ? new String[0] : headers.get(0).split(" ");
+        try {
+            return p.length >= 2 ? Integer.valueOf(p[1]) : fallback;
+        } catch (NumberFormatException e) {
+            return fallback;
         }
     }
 
@@ -776,19 +875,20 @@ public final class MonitorTab extends JPanel {
                 field(h, "app.monitor.detail.received", Ui.byteSize(x.received()));
             }
         }
+        if (x.rewritten()) {
+            field(h, "app.monitor.detail.rewrite", String.join(", ", x.rewriteRules));
+            if (x.mocked) field(h, "app.monitor.detail.rewrite.mock", ctx.m("app.monitor.detail.rewrite.mock.value"));
+            if (x.rewriteNote != null) field(h, "app.monitor.detail.rewrite.note", ctx.m("app.rewrite.note." + x.rewriteNote));
+        }
         if (note != null) h.append('\n').append(note).append('\n');
-        h.append('\n').append(ctx.m("monitor.detail.request.headers")).append('\n');
-        for (String l : laidOut(ordered(x.reqHeaders.subList(Math.min(1, x.reqHeaders.size()), x.reqHeaders.size())))) {
-            h.append("  ").append(l).append('\n');
-        }
-        h.append('\n').append(ctx.m("monitor.detail.response.headers")).append('\n');
-        for (String l : laidOut(ordered(x.resHeaders.subList(Math.min(1, x.resHeaders.size()), x.resHeaders.size())))) {
-            h.append("  ").append(l).append('\n');
-        }
+        headerSection(h, "monitor.detail.request.headers", x.reqShown());
+        if (x.reqSent != null) headerSection(h, "app.monitor.detail.request.headers.original", x.reqHeaders);
+        headerSection(h, "monitor.detail.response.headers", x.resShown());
+        if (x.resSent != null) headerSection(h, "app.monitor.detail.response.headers.original", x.resHeaders);
         setPanel(0, h.toString(), false);
 
         StringBuilder c = new StringBuilder();
-        String cookie = ProxyMonitor.header(x.reqHeaders, "Cookie");
+        String cookie = ProxyMonitor.header(x.reqShown(), "Cookie");
         if (cookie != null) {
             c.append(ctx.m("monitor.detail.request.cookies")).append('\n');
             List<String> pairs = new ArrayList<>();
@@ -802,8 +902,9 @@ public final class MonitorTab extends JPanel {
             }
         }
         List<String> setCookies = new ArrayList<>();
-        for (int i = 1; i < x.resHeaders.size(); i++) {
-            String l = x.resHeaders.get(i);
+        List<String> resShown = x.resShown();
+        for (int i = 1; i < resShown.size(); i++) {
+            String l = resShown.get(i);
             if (l.regionMatches(true, 0, "Set-Cookie:", 0, 11)) setCookies.add(l.substring(11).strip());
         }
         if (!setCookies.isEmpty()) {
@@ -816,11 +917,11 @@ public final class MonitorTab extends JPanel {
             setPanel(2, note, true);
             setPanel(3, note, true);
         } else {
-            String req = body(x.reqBody, x.reqHeaders);
+            String req = body(x.reqBody, x.reqShown());
             if (req == null) req = missingBody(x, x.reqTooLarge);
             if (req == null) req = queryString(x.path);
             setPanel(2, req != null ? req : ctx.m("monitor.detail.no.payload"), req == null);
-            String res = body(x.resBody, x.resHeaders);
+            String res = body(x.resBody, x.resShown());
             if (res == null) res = missingBody(x, x.resTooLarge);
             setPanel(3, res != null ? res : ctx.m("monitor.detail.no.response"), res == null);
         }
@@ -833,6 +934,14 @@ public final class MonitorTab extends JPanel {
         if (body == null || body.length == 0) return null;
         String text = ProxyMonitor.bodyText(body, headers);
         return text == null ? ctx.m("app.monitor.binary.body", body.length) : pretty(text);
+    }
+
+    /** A titled list of header lines (the first, the request or status line, left out). */
+    private void headerSection(StringBuilder to, String titleKey, List<String> lines) {
+        to.append('\n').append(ctx.m(titleKey)).append('\n');
+        for (String l : laidOut(ordered(lines.subList(Math.min(1, lines.size()), lines.size())))) {
+            to.append("  ").append(l).append('\n');
+        }
     }
 
     private void field(StringBuilder to, String key, String value) {

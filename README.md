@@ -9,7 +9,7 @@ hosts 프로필을 적용해 Chrome을 실행하고, 도메인을 로컬·개발
 
 - **oeHosts** — hosts 프로필을 만들고 폴더로 정리합니다. 여러 프로필을 함께 켜서 Chrome을 실행할 수 있고, 같은 설정을 휴대폰이나 Java 애플리케이션에도 적용할 수 있습니다.
 - **oeProxy** — 도메인·경로별로 어느 서버로 보낼지 YAML로 설정합니다. 앱에 포함된 [oe-proxy](https://github.com/tricatch/oeProxy)가 443 포트에서 HTTPS 요청을 처리합니다.
-- **Network** — 프록시를 거치는 요청과 응답을 실시간으로 보여 줍니다. **SSL 프록시**를 쓰면 지정한 도메인의 HTTPS 내용도 볼 수 있습니다.
+- **Network** — 프록시를 거치는 요청과 응답을 실시간으로 보여 줍니다. **SSL 프록시**를 쓰면 지정한 도메인의 HTTPS 내용도 볼 수 있고, **Rewrite**로 요청·응답의 헤더와 본문을 바꿀 수 있습니다.
 - **AI 도구** — Claude Code 같은 AI 코딩 도구가 MCP나 CLI로 호스트 설정, 프록시 상태, 요청 기록을 조회하고, 프로필·vhost·설정을 바꾸거나 Chrome을 실행할 수 있습니다.
 - **가져오기 · 내보내기** — 백업 ZIP과 프로필 파일을 가져오거나 내보낼 수 있고, SwitchHosts에 등록한 hosts도 가져올 수 있습니다.
 
@@ -96,6 +96,8 @@ irm https://raw.githubusercontent.com/tricatch/oeHostsApp/master/install.ps1 | i
 2. 스위치를 켜면 바로 적용되고, 오른쪽 ROUTES에서 전체 설정을 확인할 수 있습니다.
 3. 브라우저가 그 도메인을 이 PC로 보내도록 oeHosts 프로필에 `127.0.0.1 도메인`을 추가합니다.
 
+vhost의 location에 쓰던 `header:`(요청 헤더 추가·삭제)는 없어졌습니다. 헤더는 Network 탭의 [Rewrite](#rewrite--요청응답-바꾸기)로 바꾸세요. `header:`가 남아 있는 vhost는 편집기에 오류로 표시되고 저장되지 않습니다.
+
 기본 설정에서는 같은 네트워크의 다른 기기도 접속할 수 있습니다(`0.0.0.0:443`). 이 PC에서만 쓰려면 설정 → oeProxy → 리버스 프록시에서 **127.0.0.1**을 선택하세요.
 
 ### SSL 프록시 — HTTPS 내용 보기
@@ -110,6 +112,48 @@ irm https://raw.githubusercontent.com/tricatch/oeHostsApp/master/install.ps1 | i
 - 인증서 고정(pinning)을 쓰는 앱, HTTP/2가 꼭 필요한 서비스, 클라이언트 인증서가 필요한 서버는 복호화하면 동작하지 않습니다. `!`를 붙여 제외하세요.
 
 > ⚠️ 복호화한 도메인은 로그인 정보와 쿠키까지 모두 화면에 보입니다. 본인 기기에서, 꼭 필요한 도메인에만 사용하세요.
+
+### Rewrite — 요청·응답 바꾸기
+
+SSL 프록시가 복호화하는 도메인과 vhost로 가는 요청의 헤더, 상태 코드, 응답 본문을 규칙대로 바꿉니다. 서버를 고치지 않고 API 응답을 목업으로 바꾸거나, 헤더를 붙이거나 지워 볼 때 씁니다.
+
+1. Network 탭에서 요청을 마우스 오른쪽 버튼으로 누르고 **이 요청으로 Rewrite 규칙 만들기**(또는 **이 응답 본문으로 Rewrite 규칙 만들기**)를 고릅니다. Network 탭 위쪽의 Rewrite 설정 버튼(연필이 있는 문서 모양)으로 직접 열어도 됩니다.
+2. 규칙을 고친 뒤 **적용**을 누르고, 왼쪽의 Rewrite 버튼을 눌러 켭니다.
+
+```yaml
+- name: 사용자 API 목업
+  match:
+    host: api.example.com      # *.example.com은 하위 도메인 전체
+    path: /v1/users/**         # 생략하면 모든 경로
+    method: [GET]              # 생략하면 모든 메서드
+  request:
+    header:
+      - "X-Debug: 1"           # 헤더 설정
+      - "--Cookie"             # 헤더 삭제
+    body:
+      replace: [ { find: "user", with: "admin" } ]   # 요청 본문 찾아 바꾸기
+  response:
+    # mock: true               # 서버에 보내지 않고 바로 응답
+    status: 200
+    header:
+      - "Content-Type: application/json"
+    body:
+      text: |
+        {"users": []}
+      # file: D:/mock/users.json   # 파일로 바꾸기 (절대 경로)
+      # replace:                     # 서버가 보낸 본문의 일부만 바꾸기
+      #   - { find: '"admin":false', with: '"admin":true' }
+      #   - { find: 'id=([0-9]+)', with: 'id=$1-test', regex: true }
+```
+
+- 켜진 규칙 중 요청에 맞는 것이 위에서부터 모두 적용됩니다. 상태 코드와 본문 전체(`text`/`file`)는 마지막 규칙이 이깁니다.
+- `mock: true`를 쓰면 요청을 서버에 보내지 않고 규칙의 상태 코드(기본 200)·헤더·본문으로 바로 응답합니다. 서버가 꺼져 있거나 아직 없는 API도 흉내 낼 수 있고, Network 탭 상세에 "Rewrite가 직접 응답함"으로 표시됩니다.
+- `replace`는 본문의 글자를 찾아 바꿉니다. `regex: true`면 Java 정규식이고 `$1`로 그룹을 쓸 수 있습니다. gzip·deflate로 압축된 본문도 풀어서 바꾸며, 16MB가 넘거나 텍스트가 아닌 본문은 그대로 보내고 Network 탭 헤더 탭에 이유를 보여 줍니다.
+- 설정 창 오른쪽 목록의 스위치로 규칙을 하나씩 켜고 끌 수 있습니다(텍스트의 `enabled`가 바뀌고, **적용**을 눌러야 반영됩니다).
+- 규칙의 도메인이 SSL 프록시에도 vhost에도 없으면 적용되지 않습니다. 이때 Rewrite 버튼이 주황색으로 바뀌고, 설정 창에서 그 도메인을 SSL 프록시에 바로 추가할 수 있습니다.
+- 바뀐 요청은 Network 탭 목록에서 경로 앞에 표시가 붙고, 헤더 탭에서 적용된 규칙과 바뀌기 전 헤더를 함께 볼 수 있습니다.
+- `Content-Length`, `Transfer-Encoding`, `Connection`, `Upgrade` 헤더는 바꿀 수 없습니다. 본문을 바꾸면 길이는 앱이 다시 계산합니다.
+- 켜져 있는 동안에는 프록시를 쓰는 휴대폰 같은 다른 기기에도 적용됩니다. 백업을 복원해도 Rewrite 스위치는 켜지지 않습니다.
 
 ### Network — 요청 확인
 
