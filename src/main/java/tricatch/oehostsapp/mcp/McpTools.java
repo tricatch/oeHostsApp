@@ -136,7 +136,179 @@ final class McpTools {
                         + "presets (editor text and parsed entries), the proxy service port, the reverse proxy's binding (with "
                         + "the values it accepts), the SSL proxy, and the MCP server's own settings (read only).",
                 schema(), a -> settings());
+        add("get_rewrite", "Read Rewrite",
+                "Returns Rewrite, which changes requests and responses passing the embedded reverse proxy (vhosts and "
+                        + "domains the SSL proxy decrypts): whether it is on and in force, its rules (a YAML document), the "
+                        + "problems in them (1-based lines), and each rule with its index, switch, match and whether its host "
+                        + "reaches the reverse proxy at all. " + REWRITE_SYNTAX,
+                schema(), a -> rewrite());
+        add("draft_rewrite_rule", "Draft a Rewrite rule from captured traffic",
+                "Returns a new Rewrite rule (YAML, not stored) matching the host, path and method of one request from "
+                        + "list_traffic of the reverse proxy, as the Network tab's right-click menu makes it. With "
+                        + "responseBody true it sets the captured response body (secrets replaced by hmac tags) as the "
+                        + "body; otherwise its changes are left commented out. Store it with add_rewrite_rule after editing. "
+                        + UNTRUSTED,
+                new Schema().text("id", "The id from list_traffic.", true)
+                        .bool("responseBody", "Use the captured response body (default false).", false).build(),
+                this::draftRewriteRule);
         addWriteTools();
+    }
+
+    /** The rule syntax, for the Rewrite tools' descriptions. */
+    static final String REWRITE_SYNTAX = "Rules: a YAML list; each item has name (optional), enabled (default true), "
+            + "match {host (required; *.example.com for subdomains), path (Ant pattern or a list, default /**, query "
+            + "ignored), method (or a list)}, request {header, body} and response {mock, status, header, body}. header: a "
+            + "list of \"Name: value\" (set) and \"--Name\" (remove); Content-Length, Transfer-Encoding, Connection and "
+            + "Upgrade cannot be changed. status: 200-599. body: text or file (absolute path) replaces the whole body; "
+            + "replace: [{find, with, regex}] edits its text in order (regex: Java syntax, $1 for a group; gzip and "
+            + "deflate bodies are undone, up to 16 MB). mock: true answers without sending the request to the server "
+            + "(status 200 unless given, empty body unless given). Every enabled rule that matches applies, in order; "
+            + "for status and a whole body the last one wins.";
+
+    // ── Rewrite ───────────────────────────────────────────────
+
+    private JsonNode rewrite() {
+        boolean on;
+        String text;
+        synchronized (store) {
+            on = store.data.settings.rewrite.enabled;
+            text = store.data.settings.rewrite.rules;
+        }
+        List<tricatch.oe.proxy.rewrite.RewriteProblem> problems = tricatch.oe.proxy.rewrite.RewriteRules.problems(text);
+        tricatch.oe.proxy.rewrite.RewriteRules rules = tricatch.oehostsapp.proxy.Rewrite.parseOrNone(text);
+        ObjectNode out = JSON.objectNode();
+        out.put("enabled", on);
+        out.put("inForce", on && problems.isEmpty() && !rules.isEmpty());
+        out.put("rules", text);
+        ArrayNode probs = out.putArray("problems");
+        for (String p : rewriteProblems(problems)) probs.add(p);
+        ArrayNode list = out.putArray("list");
+        List<tricatch.oe.proxy.rewrite.RewriteRule> all = rules.rules();
+        for (int i = 0; i < all.size(); i++) {
+            tricatch.oe.proxy.rewrite.RewriteRule r = all.get(i);
+            ObjectNode n = list.addObject();
+            n.put("index", i);
+            n.put("name", r.label());
+            n.put("line", r.line() + 1);
+            n.put("enabled", r.enabled());
+            n.put("host", r.host());
+            ArrayNode paths = n.putArray("paths");
+            r.paths().forEach(paths::add);
+            ArrayNode methods = n.putArray("methods");
+            r.methods().stream().sorted().forEach(methods::add);
+            n.put("mock", r.mock());
+            n.put("reachesReverseProxy", tricatch.oehostsapp.proxy.Rewrite.reaches(store, r.host()));
+        }
+        if (!list.isEmpty() && rules.rules().stream().anyMatch(r -> r.enabled() && !tricatch.oehostsapp.proxy.Rewrite.reaches(store, r.host()))) {
+            out.put("note", "A rule whose host does not reach the reverse proxy changes nothing: select a vhost for that "
+                    + "domain, or add it to the SSL proxy's domains (set_ssl_proxy) with the SSL proxy on.");
+        }
+        return out;
+    }
+
+    /** "line N: why" for each problem, in the user's words of the app (English). */
+    private List<String> rewriteProblems(List<tricatch.oe.proxy.rewrite.RewriteProblem> problems) {
+        List<String> out = new ArrayList<>();
+        for (tricatch.oe.proxy.rewrite.RewriteProblem p : problems) {
+            out.add("line " + (p.line() + 1) + ": " + message("app.rewrite.problem." + p.code(), p.detail() == null ? "" : p.detail()));
+        }
+        return out;
+    }
+
+    /** Refuses rules the dialog would not store. */
+    private void requireValidRewrite(String text) {
+        List<String> lines = rewriteProblems(tricatch.oe.proxy.rewrite.RewriteRules.problems(text));
+        if (lines.isEmpty()) return;
+        throw new ToolError("The rules have problems:\n" + String.join("\n", lines.subList(0, Math.min(10, lines.size())))
+                + (lines.size() > 10 ? "\n(" + (lines.size() - 10) + " more)" : "") + "\n" + NOT_STORED.strip());
+    }
+
+    private JsonNode setRewrite(JsonNode a) {
+        Boolean enabled = optionalBooleanOrNull(a, "enabled");
+        String rules = rawText(a, "rules");
+        if (enabled == null && rules == null) throw new ToolError("Give enabled and/or rules.");
+        String text = rules == null ? null : normalize(rules);
+        if (text != null) requireValidRewrite(text);
+        change(List.of(AppControl.Area.SETTINGS), () -> {
+            if (text != null) store.data.settings.rewrite.rules = text;
+            if (enabled != null) store.data.settings.rewrite.enabled = enabled;
+            store.save();
+            return null;
+        });
+        // The window puts them in force on its settings change; without one (tests) nothing else would.
+        tricatch.oehostsapp.proxy.Rewrite.apply(store);
+        return rewrite();
+    }
+
+    private JsonNode addRewriteRule(JsonNode a) {
+        String rule = rawText(a, "rule");
+        if (rule == null || rule.isBlank()) throw new ToolError("Missing argument: rule");
+        String piece = normalize(rule).strip();
+        if (!piece.startsWith("-")) throw new ToolError("The rule must be one YAML list item, starting with \"- \"." + NOT_STORED);
+        if (tricatch.oe.proxy.rewrite.RewriteRules.problems(piece).isEmpty()
+                && tricatch.oehostsapp.proxy.Rewrite.parseOrNone(piece).rules().size() != 1) {
+            throw new ToolError("Give exactly one rule." + NOT_STORED);
+        }
+        change(List.of(AppControl.Area.SETTINGS), () -> {
+            String next = tricatch.oehostsapp.proxy.Rewrite.withRule(store.data.settings.rewrite.rules, piece + "\n");
+            requireValidRewrite(next);
+            store.data.settings.rewrite.rules = next;
+            store.save();
+            return null;
+        });
+        tricatch.oehostsapp.proxy.Rewrite.apply(store);
+        return rewrite();
+    }
+
+    private JsonNode setRewriteRuleEnabled(JsonNode a) {
+        int index = optionalInt(a, "index", -1);
+        boolean on = requiredBoolean(a, "enabled");
+        change(List.of(AppControl.Area.SETTINGS), () -> {
+            String now = store.data.settings.rewrite.rules;
+            int count = tricatch.oehostsapp.proxy.Rewrite.parseOrNone(now).rules().size();
+            if (index < 0 || index >= count) {
+                throw new ToolError("No rule with index " + index + "; get_rewrite lists them." + NOT_STORED);
+            }
+            String next = tricatch.oehostsapp.proxy.Rewrite.withEnabled(now, index, on);
+            if (next == null) {
+                throw new ToolError("That rule is written in flow style ({ ... }) or the rules have problems; change it with set_rewrite." + NOT_STORED);
+            }
+            store.data.settings.rewrite.rules = next;
+            store.save();
+            return null;
+        });
+        tricatch.oehostsapp.proxy.Rewrite.apply(store);
+        return rewrite();
+    }
+
+    private JsonNode draftRewriteRule(JsonNode a) {
+        String id = requiredText(a, "id");
+        boolean withBody = optionalBooleanOrNull(a, "responseBody") == Boolean.TRUE;
+        Traffic.Entry e = null;
+        for (Traffic.Entry x : trafficSnapshot().entries()) if (x.id().equals(id)) e = x;
+        if (e == null) throw new ToolError("No captured request with id " + id + " (it may have been cleared or dropped); call list_traffic.");
+        if (!e.reverseProxy() || e.tunnel()) {
+            throw new ToolError("Rewrite applies to requests through the reverse proxy only (vhosts and domains the SSL proxy "
+                    + "decrypts); this one went through the proxy service.");
+        }
+        if (e.method() == null || e.host() == null) throw new ToolError("That request has no method or host yet.");
+        String body = null;
+        if (withBody) {
+            String text = ProxyMonitor.bodyText(e.responseBody(), e.responseHeaders());
+            if (text == null) throw new ToolError("The captured response body is empty, not text, or no longer kept.");
+            body = redactor.body(text, ProxyMonitor.header(e.responseHeaders(), "Content-Type"));
+            if (body.length() > tricatch.oehostsapp.proxy.Rewrite.MAX_DRAFT_BODY) {
+                throw new ToolError("The response body is larger than " + tricatch.oehostsapp.proxy.Rewrite.MAX_DRAFT_BODY / 1024 + " KB.");
+            }
+        }
+        String draft = tricatch.oehostsapp.proxy.Rewrite.draft(e.method(), e.host(), e.path(), body);
+        ObjectNode out = JSON.objectNode();
+        out.put("rule", draft);
+        ArrayNode probs = out.putArray("problems");
+        for (String p : rewriteProblems(tricatch.oe.proxy.rewrite.RewriteRules.problems(draft))) probs.add(p);
+        out.put("note", "Not stored. Edit it (a rule that changes nothing yet is reported as a problem), then add it with add_rewrite_rule.");
+        out.put("untrusted", UNTRUSTED);
+        return out;
     }
 
     List<Tool> all() {
@@ -337,6 +509,24 @@ final class McpTools {
                         + "and cookies included, shows in the Network tab.",
                 new Schema().bool("enabled", "true to decrypt, false to stop.", false).raw("domains", "The new domain list.", false).build(),
                 this::setSslProxy);
+        add("set_rewrite", "Change Rewrite",
+                "Turns Rewrite on or off and/or replaces its rules (the YAML document get_rewrite returns). Rules with "
+                        + "problems are refused. The rules apply at once to requests through the reverse proxy (vhosts and "
+                        + "domains the SSL proxy decrypts), from every device using the proxy. " + REWRITE_SYNTAX,
+                new Schema().bool("enabled", "true to turn Rewrite on, false to turn it off.", false)
+                        .raw("rules", "The new rules: the whole YAML document.", false).build(),
+                this::setRewrite);
+        add("add_rewrite_rule", "Add a Rewrite rule",
+                "Appends one rule (a YAML list item, \"- name: ...\") to the end of the Rewrite rules. The rules with it "
+                        + "must have no problems. Rewrite's own switch is left as it is (set_rewrite turns it on). " + REWRITE_SYNTAX,
+                new Schema().raw("rule", "The rule, as a YAML list item.", true).build(),
+                this::addRewriteRule);
+        add("set_rewrite_rule_enabled", "Turn a Rewrite rule on or off",
+                "Writes enabled: true/false into one rule of the Rewrite rules (its index from get_rewrite). A rule written "
+                        + "in flow style ({ ... } on one line) cannot be changed this way: use set_rewrite.",
+                new Schema().integer("index", "The rule's index from get_rewrite (0 = the first).", true)
+                        .bool("enabled", "true to turn it on, false to turn it off.", true).build(),
+                this::setRewriteRuleEnabled);
         add("set_capture", "Start or stop the Network capture",
                 "Starts or stops recording in the Network tab (both proxies).",
                 new Schema().bool("capturing", "true to record, false to stop.", true).build(), this::setCapture);
@@ -906,6 +1096,24 @@ final class McpTools {
         redactor.headers(e.requestHeaders()).forEach(req::add);
         ArrayNode res = n.putArray("responseHeaders");
         redactor.headers(e.responseHeaders()).forEach(res::add);
+        Traffic.Rewritten rw = e.rewrite();
+        if (rw != null) {
+            ObjectNode r = n.putObject("rewrite");
+            ArrayNode rules = r.putArray("rules");
+            rw.rules().forEach(rules::add);
+            r.put("mocked", rw.mocked());
+            if (rw.mocked()) r.put("about", "Rewrite answered this request itself: it was not sent to the server.");
+            else r.put("about", "requestHeaders and responseHeaders are the ones Rewrite sent; the received ones are below where it changed them.");
+            if (rw.note() != null) r.put("note", message("app.rewrite.note." + rw.note(), null));
+            if (rw.receivedRequestHeaders() != null) {
+                ArrayNode h = r.putArray("receivedRequestHeaders");
+                redactor.headers(rw.receivedRequestHeaders()).forEach(h::add);
+            }
+            if (rw.receivedResponseHeaders() != null) {
+                ArrayNode h = r.putArray("receivedResponseHeaders");
+                redactor.headers(rw.receivedResponseHeaders()).forEach(h::add);
+            }
+        }
         if (!e.tunnel()) {
             n.set("requestBody", body(e.requestBody(), e.requestHeaders(), e.requestBodyTooLarge(), e.bodiesDropped()));
             n.set("responseBody", body(e.responseBody(), e.responseHeaders(), e.responseBodyTooLarge(), e.bodiesDropped()));
@@ -941,6 +1149,11 @@ final class McpTools {
         if (!e.tunnel()) {
             n.put("requestBodyBytes", e.requestBody() == null ? 0 : e.requestBody().length);
             n.put("responseBodyBytes", e.responseBody() == null ? 0 : e.responseBody().length);
+        }
+        if (e.rewrite() != null) {
+            ArrayNode rules = n.putArray("rewriteRules");
+            e.rewrite().rules().forEach(rules::add);
+            if (e.rewrite().mocked()) n.put("mocked", true);
         }
         return n;
     }

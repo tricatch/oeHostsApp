@@ -561,7 +561,10 @@ public final class MonitorTab extends JPanel {
                     r.reqTs, r.resTs, r.endTs, r.method, r.host, r.path, url(r), r.client, r.code,
                     r.failure == null ? null : r.failure.name().toLowerCase(java.util.Locale.ROOT),
                     List.copyOf(r.reqShown()), List.copyOf(r.resShown()), r.reqBody, r.resBody,
-                    r.reqTooLarge, r.resTooLarge, r.bodiesDropped, r.sent(), r.received(), List.copyOf(r.ws)));
+                    r.reqTooLarge, r.resTooLarge, r.bodiesDropped, r.sent(), r.received(), List.copyOf(r.ws),
+                    r.rewritten() ? new Traffic.Rewritten(List.copyOf(r.rewriteRules), r.rewriteNote, r.mocked,
+                            r.reqSent == null || r.reqHeaders == null ? null : List.copyOf(r.reqHeaders),
+                            r.resSent == null || r.resHeaders == null ? null : List.copyOf(r.resHeaders)) : null));
         }
         return new Traffic.Snapshot(recording, out);
     }
