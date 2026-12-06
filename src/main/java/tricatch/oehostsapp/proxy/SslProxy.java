@@ -121,6 +121,12 @@ public final class SslProxy {
     /**
      * Where the proxy service connects a CONNECT to {@code hostAndPort} instead: the reverse proxy
      * for a selected domain on port 443 while it runs, or null to leave the tunnel as it is.
+     *
+     * <p>While the development DNS is in force, a selected domain the hosts profiles do not list is
+     * looked up there first: when that fails the tunnel is left to the proxy service, whose lookup
+     * then fails the same way (a 502 on the CONNECT, the answer is kept), instead of reaching the
+     * reverse proxy only to find no route there. When it succeeds the reverse proxy's
+     * {@link #route} finds the same answer kept.
      */
     static InetSocketAddress connect(String hostAndPort) {
         ForwardProxy.HostPort target = ForwardProxy.HostPort.parse(hostAndPort, HTTPS);
@@ -129,7 +135,15 @@ public final class SslProxy {
         if (host == null) return null;
         boolean decrypt = effective().matches(host) && proxyRunning.getAsBoolean();
         remember(host, decrypt);
-        return decrypt ? reverseProxy() : null;
+        if (!decrypt) return null;
+        if (!ForwardProxy.hostMap().containsKey(host)) {
+            try {
+                DevDns.resolve(host);
+            } catch (UnknownHostException e) {
+                return null;
+            }
+        }
+        return reverseProxy();
     }
 
     private static InetSocketAddress reverseProxy() {
@@ -150,10 +164,21 @@ public final class SslProxy {
         return proxyRunning.getAsBoolean();
     }
 
-    /** oe-proxy's question for a domain without a vhost: the hosts profiles' IP, else DNS. */
+    /**
+     * oe-proxy's question for a domain without a vhost: the hosts profiles' IP, else the development
+     * DNS's answer while it is in force (none: no route, a 404), else DNS.
+     */
     private static DefaultRoute route(String host) {
         if (!effective().matches(host)) return null;
         String ip = ForwardProxy.hostMap().get(host);
+        if (ip == null) {
+            try {
+                InetAddress dev = DevDns.resolve(host);
+                if (dev != null) ip = dev.getHostAddress();
+            } catch (UnknownHostException e) {
+                return null;
+            }
+        }
         return new DefaultRoute(ip != null ? ip : host, HTTPS, READ_TIMEOUT_MS);
     }
 

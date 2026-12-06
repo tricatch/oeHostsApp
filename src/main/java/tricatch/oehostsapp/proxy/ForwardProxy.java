@@ -46,7 +46,8 @@ import java.util.Map;
  * <ul>
  *   <li>proxies: Chrome (the launcher's {@code --proxy-server}) and phones whose Wi-Fi proxy is
  *   this PC. A host listed in the selected oeHosts profiles is connected to the IP recorded there
- *   ({@link HostsRules#active}); every other host resolves through normal DNS. A CONNECT to a
+ *   ({@link HostsRules#active}); every other host resolves through normal DNS, or only through
+ *   the development DNS server while the launcher turns it on ({@link DevDns}). A CONNECT to a
  *   domain selected for the SSL proxy ends at the embedded reverse proxy instead ({@link SslProxy}).</li>
  *   <li>answers requests addressed to itself with {@link ShareServer}'s pages: the shared profiles,
  *   {@code /active-hosts} and the phone setup page. A request is addressed to itself when it names
@@ -117,6 +118,7 @@ public final class ForwardProxy {
         ShareServer.init(s);
         ClientAccess.attach(s);
         SslProxy.attach(s);
+        DevDns.attach(s);
         int p;
         synchronized (s) {
             p = s.data.settings.fwdproxy.port;
@@ -129,6 +131,7 @@ public final class ForwardProxy {
                     .withAllowLocalOnly(false)
                     .withIdleConnectionTimeout(IDLE_TIMEOUT)
                     .withFiltersSource(FILTERS)
+                    .withServerResolver(ForwardProxy::resolve)
                     .start();
             log.info("proxy service listening on {}:{}", Network.ALL, p);
             set(State.RUNNING, null);
@@ -345,6 +348,16 @@ public final class ForwardProxy {
             log.warn("proxy service: {} maps to {}, which is not an address", hp.host(), ip);
             return null;
         }
+    }
+
+    /**
+     * How LittleProxy resolves a host {@link #override} left to it: the development DNS while it is
+     * in force (a failure stays a failure, never the system DNS), else the system DNS as LittleProxy's
+     * own {@code DefaultHostResolver} does.
+     */
+    static InetSocketAddress resolve(String host, int port) throws UnknownHostException {
+        InetAddress dev = DevDns.resolve(host);
+        return new InetSocketAddress(dev != null ? dev : InetAddress.getByName(host), port);
     }
 
     /**

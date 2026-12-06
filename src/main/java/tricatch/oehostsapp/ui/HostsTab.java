@@ -4,6 +4,7 @@ import tricatch.oehostsapp.chrome.ChromeArgs;
 import tricatch.oehostsapp.chrome.ChromeLauncher;
 import tricatch.oehostsapp.hosts.HostsRules;
 import tricatch.oehostsapp.net.Network;
+import tricatch.oehostsapp.proxy.DevDns;
 import tricatch.oehostsapp.store.LauncherOptions;
 import tricatch.oehostsapp.store.Settings;
 import tricatch.oehostsapp.store.Store;
@@ -20,6 +21,7 @@ import javax.swing.text.SimpleAttributeSet;
 import javax.swing.text.StyleConstants;
 import javax.swing.text.StyledDocument;
 import java.awt.*;
+import java.net.InetSocketAddress;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -34,6 +36,8 @@ public final class HostsTab extends JPanel {
 
     private static final boolean WIN = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
     private static final int MERGED_H = 200;
+    /** Size of the switches under --proxy-server against the regular ones. */
+    private static final float SUB_SCALE = 0.8f;
 
     private final AppContext ctx;
     private final Runnable openNetworkTab;
@@ -69,8 +73,11 @@ public final class HostsTab extends JPanel {
     private final JButton urlPreset;
     private final Switch swHrr = new Switch(true, Ui.BC500);
     private final Switch swProxy = new Switch(false, Ui.BC500);
-    private final Switch swNetwork = new Switch(false, Ui.BC500);
+    private final Switch swNetwork = new Switch(false, Ui.BC500, SUB_SCALE);
     private final JLabel networkLabel = new JLabel();
+    private final Switch swDevDns = new Switch(false, Ui.BC500, SUB_SCALE);
+    private final JLabel devDnsLabel = new JLabel();
+    private final JTextField devDnsField = new JTextField();
     private final JTextPane argsPreview = Ui.previewPane();
     private final JTextPane rulesPreview = Ui.previewPane();
     private final JLabel hostsCount = Ui.metaText("Hosts: 0");
@@ -216,21 +223,25 @@ public final class HostsTab extends JPanel {
         body.add(opts);
 
         // Routing switches and launch buttons
-        JPanel routing = column(new CompoundBorder(Ui.topLine(), Ui.pad(4, 0, 10, 0)));
+        JPanel routing = column(new CompoundBorder(Ui.topLine(), Ui.pad(4, 0, 0, 0)));
         routing.add(option(swHrr, "--host-resolver-rules"));
-        routing.add(option(swProxy, "--proxy-server", networkOption()));
+        routing.add(option(swProxy, "--proxy-server"));
+        style(devDnsField, ctx.m("app.chrome.devdns.placeholder"));
+        routing.add(proxySubRow());
         JPanel btnRow = new JPanel(new GridBagLayout());
-        btnRow.setOpaque(false);
-        btnRow.setBorder(Ui.pad(6, 12, 0, 12));
+        // The launch buttons on a band of their own: a tinted strip between two lines.
+        btnRow.setOpaque(true);
+        btnRow.setBackground(new Color(0xf1f3f5));
+        btnRow.setBorder(new CompoundBorder(Ui.topLine(), Ui.pad(16, 12, 16, 12)));
         GridBagConstraints c = new GridBagConstraints();
         c.fill = GridBagConstraints.BOTH;
         c.insets = new Insets(0, 0, 0, Ui.px(6));
         // Launch | Default share the row's width 6:4 (with no preferred width of their own, GridBagLayout
         // hands it out by weight); the icon-only command button keeps a square size at the end.
-        launchBtn = Ui.primary(ctx.m("app.chrome.launch"), Ui.image("chrome.svg", 15, 15), this::launch);
+        launchBtn = Ui.primaryStrong(ctx.m("app.chrome.launch.button"), Ui.image("chrome.svg", 15, 15), this::launch);
         c.weightx = 6;
         btnRow.add(ratioWidth(launchBtn), c);
-        JButton defaultBtn = Ui.secondary(ctx.m("app.chrome.default"), null, this::launchDefault);
+        JButton defaultBtn = Ui.secondary(ctx.m("app.chrome.default.button"), null, this::launchDefault);
         defaultBtn.setIcon(Ui.image("chrome.svg", 15, 15));
         defaultBtn.setToolTipText(ctx.m("app.chrome.default.tooltip"));
         defaultBtn.putClientProperty(Ui.TIP_BELOW, true);
@@ -257,7 +268,8 @@ public final class HostsTab extends JPanel {
         c.insets = new Insets(0, 0, 0, 0);
         btnRow.add(cmdBtn[0], c);
         btnRow.setAlignmentX(LEFT_ALIGNMENT);
-        btnRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, Ui.px(40)));
+        btnRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, Ui.px(67)));
+        routing.add(Box.createVerticalStrut(Ui.px(6)));
         routing.add(btnRow);
         body.add(routing);
 
@@ -332,24 +344,46 @@ public final class HostsTab extends JPanel {
         return row;
     }
 
-    /** Beside {@code --proxy-server}, and usable only while that is on: the Network tab sees only that traffic. */
-    private JComponent networkOption() {
-        JPanel p = new JPanel();
-        p.setLayout(new BoxLayout(p, BoxLayout.X_AXIS));
-        p.setOpaque(false);
-        p.setBorder(Ui.pad(0, 12, 0, 0));
-        networkLabel.setText(ctx.m("app.chrome.network"));
-        networkLabel.setFont(Ui.font(Font.PLAIN, 13f));
-        networkLabel.setForeground(Ui.PREVIEW_TEXT);
-        String tip = ctx.m("app.chrome.options.network");
-        swNetwork.setToolTipText(tip);
-        networkLabel.setToolTipText(tip);
-        p.add(swNetwork);
-        p.add(Box.createHorizontalStrut(Ui.px(8)));
-        p.add(networkLabel);
-        // As wide as its content: the row's glue takes the rest.
-        p.setMaximumSize(p.getPreferredSize());
-        return p;
+    /**
+     * The row under {@code --proxy-server}, usable only while it is on: the Network tab switch (that
+     * tab sees only that traffic), then the development DNS switch and its server field (the proxy
+     * service's DNS). Indented under its label, and smaller.
+     */
+    private JComponent proxySubRow() {
+        JPanel row = subRow();
+        addSwitch(row, swNetwork, networkLabel, "app.chrome.network", "app.chrome.options.network");
+        row.add(Box.createHorizontalStrut(Ui.px(20)));
+        addSwitch(row, swDevDns, devDnsLabel, "app.chrome.devdns.short", "app.chrome.options.devdns");
+        row.add(Box.createHorizontalStrut(Ui.px(8)));
+        devDnsField.setFont(Ui.font(Font.PLAIN, 12f));
+        devDnsField.setPreferredSize(new Dimension(Ui.px(100), Ui.px(26)));
+        devDnsField.setMaximumSize(new Dimension(Integer.MAX_VALUE, Ui.px(26)));
+        row.add(devDnsField);
+        return row;
+    }
+
+    private static JPanel subRow() {
+        JPanel row = new JPanel();
+        row.setLayout(new BoxLayout(row, BoxLayout.X_AXIS));
+        row.setOpaque(false);
+        // Indented under the parent's label (12 row + 28 switch + 8), and a little smaller than an option row.
+        row.setBorder(Ui.pad(4, 12 + 28 + 8, 4, 12));
+        row.setAlignmentX(LEFT_ALIGNMENT);
+        row.setMaximumSize(new Dimension(Integer.MAX_VALUE, Ui.px(34)));
+        row.setPreferredSize(new Dimension(Ui.px(10), Ui.px(34)));
+        return row;
+    }
+
+    private void addSwitch(JPanel row, Switch sw, JLabel label, String labelKey, String tipKey) {
+        label.setText(ctx.m(labelKey));
+        label.setFont(Ui.font(Font.PLAIN, 12f));
+        label.setForeground(Ui.PREVIEW_TEXT);
+        String tip = ctx.m(tipKey);
+        sw.setToolTipText(tip);
+        label.setToolTipText(tip);
+        row.add(sw);
+        row.add(Box.createHorizontalStrut(Ui.px(8)));
+        row.add(label);
     }
 
     private static void style(JTextField f, String placeholder) {
@@ -381,6 +415,7 @@ public final class HostsTab extends JPanel {
                 {"--host-resolver-rules", ctx.plain("app.chrome.options.hrr")},
                 {"--proxy-server", ctx.plain("app.chrome.options.proxy", fwdPort())},
                 {ctx.m("app.chrome.network"), ctx.plain("app.chrome.options.network")},
+                {ctx.m("app.chrome.devdns"), ctx.plain("app.chrome.options.devdns")},
         };
         JPanel list = new JPanel();
         list.setLayout(new BoxLayout(list, BoxLayout.Y_AXIS));
@@ -524,6 +559,8 @@ public final class HostsTab extends JPanel {
         LauncherOptions o = ctx.read(() -> ctx.rawStore().data.launcher);
         swProxy.setOn(o.proxyServer);
         swNetwork.setOn(o.openNetworkTab);
+        swDevDns.setOn(o.devDns);
+        if (!devDnsField.getText().equals(o.devDnsServer)) devDnsField.setText(o.devDnsServer);
         urlField.setText(o.openUrl);
         swUdd.setOn(o.userDataDirEnabled);
         swUrl.setOn(o.openUrlEnabled);
@@ -548,6 +585,10 @@ public final class HostsTab extends JPanel {
         uddDisplay.setEnabled(swUdd.isOn());
         swNetwork.setEnabled(swProxy.isOn());
         networkLabel.setEnabled(swProxy.isOn());
+        swDevDns.setEnabled(swProxy.isOn());
+        devDnsLabel.setEnabled(swProxy.isOn());
+        devDnsField.setEnabled(swProxy.isOn() && swDevDns.isOn());
+        markDevDnsField();
         boolean ex = swExtra.isOn();
         extraLine.setVisible(!ex);
         extraWrap.setVisible(ex);
@@ -591,7 +632,7 @@ public final class HostsTab extends JPanel {
         // --host-resolver-rules and --proxy-server exclude each other.
         swHrr.onChange(on -> {
             if (on && swProxy.isOn()) swProxy.setOn(false);
-            putOption(o -> {
+            putDnsOption(o -> {
                 o.hostResolverRules = on;
                 if (on) o.proxyServer = false;
             });
@@ -600,7 +641,7 @@ public final class HostsTab extends JPanel {
         });
         swProxy.onChange(on -> {
             if (on && swHrr.isOn()) swHrr.setOn(false);
-            putOption(o -> {
+            putDnsOption(o -> {
                 o.proxyServer = on;
                 if (on) o.hostResolverRules = false;
             });
@@ -610,6 +651,29 @@ public final class HostsTab extends JPanel {
         debounced(uaField, () -> putOption(o -> o.userAgent = uaField.getText()));
         debounced(urlField, () -> putOption(o -> o.openUrl = urlField.getText()));
         debounced(extraArea, () -> putOption(o -> o.extraArgs = extraArea.getText()));
+        swDevDns.onChange(on -> {
+            putDnsOption(o -> o.devDns = on);
+            applyEnabledStates();
+        });
+        debounced(devDnsField, () -> putDnsOption(o -> o.devDnsServer = devDnsField.getText().strip()));
+    }
+
+    /**
+     * {@link #putOption} for what decides the development DNS in force; when that changed, the
+     * proxy service restarts ({@link DevDns#apply}) off the event thread.
+     */
+    private void putDnsOption(Consumer<LauncherOptions> change) {
+        InetSocketAddress before = DevDns.effective();
+        putOption(change);
+        Thread.ofVirtual().name("dev-dns-apply").start(() -> DevDns.apply(before));
+    }
+
+    /** Red outline while the address is not empty and not an IP address (with an optional port). */
+    private void markDevDnsField() {
+        String t = devDnsField.getText();
+        boolean bad = devDnsField.isEnabled() && !t.isBlank() && DevDns.parseServer(t) == null;
+        devDnsField.putClientProperty("JComponent.outline", bad ? "error" : null);
+        devDnsField.setToolTipText(bad ? ctx.m("app.chrome.devdns.invalid") : null);
     }
 
     /** Preview on every keystroke, store 800 ms after the last one. */
@@ -618,6 +682,7 @@ public final class HostsTab extends JPanel {
         t.setRepeats(false);
         f.getDocument().addDocumentListener(new DocumentListener() {
             void ch() {
+                markDevDnsField();
                 updateExtraLine();
                 updatePreviews();
                 t.restart();

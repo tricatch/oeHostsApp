@@ -129,6 +129,27 @@ public final class SidebarTree extends JPanel {
         return activeId;
     }
 
+    /**
+     * Scrolls the list so the active item's row is in view (a newly added item lands at the end of a
+     * long list). Runs after the pending layout, since a just-rendered row has no bounds yet.
+     */
+    public void scrollToActive() {
+        SwingUtilities.invokeLater(() -> {
+            for (Target t : targets) {
+                if (t.entry() instanceof Store.Item it && it.id.equals(activeId)) {
+                    Row row = t.row();
+                    rows.scrollRectToVisible(SwingUtilities.convertRectangle(row.getParent(), row.getBounds(), rows));
+                    return;
+                }
+            }
+        });
+    }
+
+    /** Scrolls to the end of the list, where imported items are added. Runs after the pending layout. */
+    public void scrollToEnd() {
+        SwingUtilities.invokeLater(() -> rows.scrollRectToVisible(new Rectangle(0, Math.max(0, rows.getHeight() - 1), 1, 1)));
+    }
+
     public void render() {
         rows.removeAll();
         targets.clear();

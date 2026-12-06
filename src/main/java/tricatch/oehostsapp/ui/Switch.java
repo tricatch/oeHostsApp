@@ -18,12 +18,20 @@ public final class Switch extends JComponent {
 
     private boolean on;
     private final Color onColor;
+    /** 1 for the regular size; less for a sub-option's switch. */
+    private final float scale;
     private final List<Consumer<Boolean>> listeners = new ArrayList<>();
 
     public Switch(boolean on, Color onColor) {
+        this(on, onColor, 1f);
+    }
+
+    /** @param scale the size against the regular switch (a sub-option's switch is smaller) */
+    public Switch(boolean on, Color onColor, float scale) {
         this.on = on;
         this.onColor = onColor;
-        setPreferredSize(new Dimension(Ui.px(28), Ui.px(16)));
+        this.scale = scale;
+        setPreferredSize(new Dimension(Ui.px(Math.round(28 * scale)), Ui.px(Math.round(16 * scale))));
         setMinimumSize(getPreferredSize());
         setMaximumSize(getPreferredSize());
         setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
@@ -67,7 +75,7 @@ public final class Switch extends JComponent {
         g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         g2.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
         if (!isEnabled()) g2.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, 0.6f));
-        float w = Ui.px(26f), h = Ui.px(14f), m = Ui.px(2f);
+        float w = Ui.px(26f * scale), h = Ui.px(14f * scale), m = Ui.px(2f * scale);
         float x = (getWidth() - w) / 2f, y = (getHeight() - h) / 2f;
         RoundRectangle2D track = new RoundRectangle2D.Float(x, y, w, h, h, h);
         if (on) {

@@ -575,6 +575,14 @@ public final class Ui {
         return b;
     }
 
+    /** {@link #primary} filled with BC300 (the navbar green): the one main action of a screen. */
+    public static JButton primaryStrong(String text, Icon icon, Runnable action) {
+        JButton b = primary(text, icon, action);
+        b.setBackground(BC300);
+        b.putClientProperty("FlatLaf.style", "arc:6; borderColor:#7ab84a; hoverBackground:#7ab84a; pressedBackground:#5a9e2f; focusedBorderColor:#5a9e2f; borderWidth:1");
+        return b;
+    }
+
     /**
      * Client property of a {@link #secondary} button: when {@code Boolean.TRUE}, its tooltip shows
      * just below the button instead of under the mouse pointer, so it never covers the button.

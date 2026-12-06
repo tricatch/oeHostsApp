@@ -2,6 +2,7 @@ package tricatch.oehostsapp.mcp;
 
 import tricatch.oehostsapp.Messages;
 import tricatch.oehostsapp.hosts.HostsRules;
+import tricatch.oehostsapp.proxy.DevDns;
 import tricatch.oehostsapp.proxy.ForwardProxy;
 import tricatch.oehostsapp.proxy.ProxyMonitor;
 import tricatch.oehostsapp.proxy.ProxyRuntime;
@@ -321,7 +322,7 @@ final class McpTools {
 
         add("launch_chrome", "Launch Chrome",
                 "Starts Chrome on this PC. mode \"as_set\": with the launcher's options and the selected oeHosts profiles, "
-                        + "as the \"Open Chrome as set\" button; \"default\": the default profile with no options; "
+                        + "as the \"Chrome + options\" button; \"default\": the default profile with no options; "
                         + "\"user_data_dir\": the launcher's --user-data-dir with no other option. When a Chrome on the same "
                         + "profile is running it answers \"running\" and starts nothing, unless closeRunning is true: that Chrome "
                         + "is then closed first (unsaved work in it may be lost).",
@@ -344,7 +345,9 @@ final class McpTools {
 
         add("set_launcher_options", "Change the Chrome launcher's options",
                 "Changes the Chrome launcher's options (only the ones given). hostResolverRules and proxyServer cannot both "
-                        + "be on. openUrl must start with http://, https://, about: or chrome://.",
+                        + "be on. openUrl must start with http://, https://, about: or chrome://. devDns (with proxyServer on and "
+                        + "devDnsServer set) makes the proxy service resolve hosts the selected profiles do not list through that "
+                        + "server only, never the system DNS; a change of the server in force restarts the proxy service.",
                 new Schema().bool("devTools", "--auto-open-devtools-for-tabs", false).bool("incognito", "--incognito", false)
                         .bool("userAgentEnabled", "Use --user-agent.", false).raw("userAgent", "The User-Agent text.", false)
                         .bool("userDataDirEnabled", "Use the launcher's --user-data-dir (a profile of its own).", false)
@@ -353,7 +356,9 @@ final class McpTools {
                         .bool("openUrlEnabled", "Open a start URL.", false).raw("openUrl", "The start URL.", false)
                         .bool("hostResolverRules", "Apply the selected profiles with --host-resolver-rules.", false)
                         .bool("proxyServer", "Send Chrome through the proxy service (--proxy-server).", false)
-                        .bool("openNetworkTab", "Show the Network tab after a launch through the proxy service.", false).build(),
+                        .bool("openNetworkTab", "Show the Network tab after a launch through the proxy service.", false)
+                        .bool("devDns", "Resolve through the development DNS server only (needs proxyServer).", false)
+                        .raw("devDnsServer", "The development DNS server: IP or IP:port (port 53 by default), or empty.", false).build(),
                 this::setLauncherOptions);
         add("set_presets", "Replace a preset list",
                 "Replaces the User-Agent or the Open URL presets of the launcher with an editor text: one \"name | value\" "
@@ -643,8 +648,13 @@ final class McpTools {
                 uaOn = optionalBooleanOrNull(a, "userAgentEnabled"), uddOn = optionalBooleanOrNull(a, "userDataDirEnabled"),
                 extraOn = optionalBooleanOrNull(a, "extraArgsEnabled"), urlOn = optionalBooleanOrNull(a, "openUrlEnabled"),
                 hrr = optionalBooleanOrNull(a, "hostResolverRules"), proxy = optionalBooleanOrNull(a, "proxyServer"),
-                network = optionalBooleanOrNull(a, "openNetworkTab");
-        String ua = rawText(a, "userAgent"), extra = rawText(a, "extraArgs"), url = rawText(a, "openUrl");
+                network = optionalBooleanOrNull(a, "openNetworkTab"), devDns = optionalBooleanOrNull(a, "devDns");
+        String ua = rawText(a, "userAgent"), extra = rawText(a, "extraArgs"), url = rawText(a, "openUrl"),
+                dnsServer = rawText(a, "devDnsServer");
+        if (dnsServer != null && !dnsServer.isBlank() && DevDns.parseServer(dnsServer) == null) {
+            throw new ToolError("devDnsServer must be an IP address, optionally with :port." + NOT_STORED);
+        }
+        java.net.InetSocketAddress dnsBefore = DevDns.effective();
         if (url != null && !url.isBlank() && !tricatch.oehostsapp.chrome.ChromeArgs.isStartUrl(url.strip())) {
             throw new ToolError("openUrl must start with http://, https://, about: or chrome://." + NOT_STORED);
         }
@@ -667,9 +677,13 @@ final class McpTools {
             now.hostResolverRules = hrrAfter;
             now.proxyServer = proxyAfter;
             if (network != null) now.openNetworkTab = network;
+            if (devDns != null) now.devDns = devDns;
+            if (dnsServer != null) now.devDnsServer = dnsServer.strip();
             store.save();
             return null;
         });
+        // Blocks for the restart of the proxy service when the development DNS in force changed.
+        DevDns.apply(dnsBefore);
         return settings().get("launcher");
     }
 

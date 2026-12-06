@@ -63,6 +63,13 @@ oeHostsApp is a standalone Java Swing (FlatLaf) desktop port of oeHub's oeHosts 
   - The recent-domain list holds domain names in memory only: never save it, and never record paths, headers or bodies there.
   - LittleProxy's idle timeout stays longer than oe-proxy's WebSocket and SSL proxy read timeouts (5 minutes): its timer runs on tunnels too.
   - It needs oe-proxy 0.3.1, which needs gotpache-keytool 0.1.1: publish in that order before an app release.
+- The development DNS (`DevDns`, wire protocol in `DnsQuery`, written on the JDK alone: no DNS library, nothing native) is a launcher option that acts on the proxy service. Keep these properties (the owner's decisions):
+  - In force only while `launcher.proxyServer`, `launcher.devDns` and a valid `launcher.devDnsServer` (an IP address, optional port, 53 by default) are all set (`DevDns.inForce`). Its switch sits under `--proxy-server` with the Network tab switch, and is disabled while `--proxy-server` is off.
+  - The order is the oeHosts profiles, then this one server only: a name it does not know fails, it never falls back to the system DNS (the point is to check what works with the development DNS alone). IP addresses and localhost names are never asked.
+  - Every lookup goes through `DevDns.resolve`: LittleProxy's `withServerResolver` (`ForwardProxy.resolve`), and for a decrypted domain `SslProxy.connect` first (a failure leaves the CONNECT to the proxy service, so it ends as a 502 there instead of a "no route" 404 in the reverse proxy) and `SslProxy.route` after (the answer kept). Do not add a second lookup path.
+  - A change of the server in force restarts the proxy service to close the open connections, and only a change does (`DevDns.apply(before)`); every path that changes `proxyServer`, `devDns` or `devDnsServer` calls it (the launcher's switches and field, the MCP launcher tool, a backup restore).
+  - LittleProxy resolves on its event loop: keep the short timeout, the answer cache, one lookup per name at a time, the probe that the others wait for until the server has answered lately, and the "server did not answer" window, so a server out of reach does not stall the service (Chrome sends a burst of new names when it starts).
+  - A backup never turns the switch on (`Store.restoreParts` keeps it).
 - The Network tab shows both proxies: oe-proxy's events (`ProxyMonitor`) and what passes the proxy service (`ForwardMonitor`, hooked into `ForwardProxy`'s filters). Keep these properties:
   - It only observes: never change, delay or aggregate traffic for it, copy bytes without moving a buffer's indexes, and let no exception of it reach the proxy.
   - What the service answers itself and what `ClientAccess` refuses is never recorded. Nothing recorded is saved to disk.

@@ -68,6 +68,31 @@ class SslProxyTest {
     }
 
     @Test
+    void withTheDevelopmentDns_aDomainItDoesNotKnowStaysATunnelThatFails() throws Exception {
+        try (FakeDns dns = new FakeDns()) {
+            dns.a("ok.example.test", "127.0.0.1");
+            SslProxy.setProxyRunning(() -> true);
+            Store s = store(true, "*.example.test");
+            s.data.launcher.proxyServer = true;
+            s.data.launcher.hostResolverRules = false;
+            s.data.launcher.devDns = true;
+            s.data.launcher.devDnsServer = "127.0.0.1:" + dns.address().getPort();
+            s.save();
+            SslProxy.attach(s);
+            DevDns.attach(s);
+
+            assertNotNull(SslProxy.connect("ok.example.test:443"));
+            // Not handed to the reverse proxy (a 404 there): the proxy service's own lookup fails.
+            assertNull(SslProxy.connect("unknown.example.test:443"));
+            assertThrows(java.net.UnknownHostException.class, () -> ForwardProxy.resolve("unknown.example.test", 443));
+            // One question each: NXDOMAIN for the unknown name is kept for the proxy service's ask.
+            assertEquals(2, dns.udpQueries.get());
+        } finally {
+            DevDns.attach(null);
+        }
+    }
+
+    @Test
     void switchedOffOrWithoutTheReverseProxy_everythingStaysATunnel() throws Exception {
         SslProxy.setProxyRunning(() -> true);
         SslProxy.attach(store(false, "*"));
