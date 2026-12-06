@@ -55,7 +55,7 @@ class VhostsTest {
                 "11 virtual[0].location[0] app.proxy.invalid.key",
                 "3 virtual[0].location[0] app.proxy.invalid.host",
                 "6 virtual[0].location[0] app.proxy.invalid.path",
-                "10 virtual[0].location[0] app.proxy.invalid.header",
+                "8 virtual[0].location[0] app.proxy.header.removed",
                 "13 virtual[1] proxy.validate.location.required",
                 "15 virtual[2] app.proxy.duplicate.key",
                 "14 virtual[2] app.proxy.duplicate.domain",

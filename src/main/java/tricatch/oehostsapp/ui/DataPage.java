@@ -2,6 +2,7 @@ package tricatch.oehostsapp.ui;
 
 import tricatch.oehostsapp.mcp.McpServer;
 import tricatch.oehostsapp.proxy.Ca;
+import tricatch.oehostsapp.proxy.DevDns;
 import tricatch.oehostsapp.proxy.ProxyRuntime;
 import tricatch.oehostsapp.proxy.SslProxy;
 import tricatch.oehostsapp.proxy.SslRules;
@@ -212,6 +213,7 @@ final class DataPage {
         if (replace == null) return;
         if (p.ca() && !importCa(title, b)) return;
         SslRules sslBefore = SslProxy.effective();
+        java.net.InetSocketAddress dnsBefore = DevDns.effective();
         if (p.data()) {
             boolean[] failed = {false};
             boolean saved = ctx.storeRun(s -> {
@@ -229,6 +231,8 @@ final class DataPage {
             }
         }
         if (p.vhosts() || p.settings() || p.ca()) ProxyRuntime.restart();
+        // An overwrite keeps the development DNS switch (Store.restoreParts) but can bring another address.
+        if (p.hosts() && replace) Thread.ofVirtual().name("dev-dns-apply").start(() -> DevDns.apply(dnsBefore));
         if (p.settings()) {
             // An overwrite can bring another domain list: put it in force like the SSL proxy dialog does.
             Thread.ofVirtual().name("ssl-proxy-apply").start(() -> SslProxy.apply(sslBefore));

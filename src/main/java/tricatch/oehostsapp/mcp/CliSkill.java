@@ -22,7 +22,7 @@ public final class CliSkill {
      * own number with the one {@code help} prints and fetches the new skill itself (the app never
      * writes into {@code ~/.claude}).
      */
-    public static final int VERSION = 2;
+    public static final int VERSION = 3;
 
     /** Set by tests in place of the running jar. */
     static volatile Path jarForTests;
@@ -75,7 +75,7 @@ public final class CliSkill {
         return """
                 ---
                 name: %s
-                description: Read and change oeHostsApp on this PC through its command line - where a host name resolves (oeHosts profiles in force), the oeProxy reverse-proxy routes (virtual hosts), the state of its proxies and the HTTP traffic its Network tab captured; edit profiles, vhosts, launcher options and the SSL proxy, or launch Chrome. Use when debugging or changing local host mappings, the reverse proxy, a 502 or a failing request that goes through oeHostsApp.
+                description: Read and change oeHostsApp on this PC through its command line - where a host name resolves (oeHosts profiles in force), the oeProxy reverse-proxy routes (virtual hosts), the state of its proxies and the HTTP traffic its Network tab captured; edit profiles, vhosts, launcher options, the SSL proxy and Rewrite rules (change or mock requests and responses), or launch Chrome. Use when debugging or changing local host mappings, the reverse proxy, a 502 or a failing request that goes through oeHostsApp, or to mock an API response.
                 ---
 
                 # oeHostsApp command line
@@ -94,6 +94,7 @@ public final class CliSkill {
                 Then run a listed command the same way, e.g. `%s get-active-hosts --host api.example.test`.
                 `COMMAND --help` shows a command's options; a command's only required value can be given alone
                 (`get-traffic 12`). Tool names in the descriptions (`list_traffic`) are the commands with `-` for `_`.
+                A multi-line value (a vhost's YAML, Rewrite rules) goes in one argument, e.g. `--rules "$(cat rules.yml)"`.
 
                 Exit codes: 0 done, 1 the command failed (message on stderr), 2 usage error, 3 oeHostsApp is not
                 running or its MCP server is off (ask the user to start oeHostsApp; do not start it yourself),

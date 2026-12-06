@@ -9,7 +9,7 @@ hosts 프로필을 적용해 Chrome을 실행하고, 도메인을 로컬·개발
 
 - **oeHosts** — hosts 프로필을 만들고 폴더로 정리합니다. 여러 프로필을 함께 켜서 Chrome을 실행할 수 있고, 같은 설정을 휴대폰이나 Java 애플리케이션에도 적용할 수 있습니다.
 - **oeProxy** — 도메인·경로별로 어느 서버로 보낼지 YAML로 설정합니다. 앱에 포함된 [oe-proxy](https://github.com/tricatch/oeProxy)가 443 포트에서 HTTPS 요청을 처리합니다.
-- **Network** — 프록시를 거치는 요청과 응답을 실시간으로 보여 줍니다. **SSL 프록시**를 쓰면 지정한 도메인의 HTTPS 내용도 볼 수 있습니다.
+- **Network** — 프록시를 거치는 요청과 응답을 실시간으로 보여 줍니다. **SSL 프록시**를 쓰면 지정한 도메인의 HTTPS 내용도 볼 수 있고, **Rewrite**로 요청·응답의 헤더와 본문을 바꿀 수 있습니다.
 - **AI 도구** — Claude Code 같은 AI 코딩 도구가 MCP나 CLI로 호스트 설정, 프록시 상태, 요청 기록을 조회하고, 프로필·vhost·설정을 바꾸거나 Chrome을 실행할 수 있습니다.
 - **가져오기 · 내보내기** — 백업 ZIP과 프로필 파일을 가져오거나 내보낼 수 있고, SwitchHosts에 등록한 hosts도 가져올 수 있습니다.
 
@@ -44,7 +44,7 @@ irm https://raw.githubusercontent.com/tricatch/oeHostsApp/master/install.ps1 | i
 1. **CA 인증서 등록** — 설정 → oeProxy → CA 인증서에서 인증서를 등록합니다. 처음 한 번만 하면 됩니다.
 2. **vhost 추가** — oeProxy 탭에서 **+** 를 눌러 vhost를 추가하고, 도메인과 연결할 서버 주소를 적은 뒤 스위치를 켭니다.
 3. **hosts 프로필 추가** — oeHosts 탭에서 **+** 를 눌러 프로필을 추가하고, `127.0.0.1 dev.example.com`을 적은 뒤 스위치를 켭니다.
-4. **Chrome 열기** — oeHosts 탭 오른쪽의 **설정대로 Chrome 열기**를 누르고 `https://dev.example.com`에 접속합니다.
+4. **Chrome 열기** — oeHosts 탭 오른쪽의 **Chrome + 실행 옵션**을 누르고 `https://dev.example.com`에 접속합니다.
 5. **요청 확인** — Network 탭에서 요청과 응답을 확인합니다.
 
 ## 사용법
@@ -53,14 +53,20 @@ irm https://raw.githubusercontent.com/tricatch/oeHostsApp/master/install.ps1 | i
 
 - 프로필에는 `IP 도메인`을 한 줄에 하나씩 적습니다. 입력하면 자동으로 저장됩니다.
 - 여러 프로필을 함께 켤 수 있습니다. 같은 도메인이 여러 프로필에 있으면 목록에서 위에 있는 프로필이 우선합니다.
-- 오른쪽에서 Chrome 옵션(`--incognito`, `--user-agent`, `--user-data-dir`, 시작 URL 등)을 고른 뒤 **설정대로 Chrome 열기**를 누릅니다. 오른쪽 끝의 ⋮ 버튼을 누르면 같은 내용을 터미널에서 실행할 수 있는 명령어(Windows / macOS)로 보여 줍니다.
+- 오른쪽에서 Chrome 옵션(`--incognito`, `--user-agent`, `--user-data-dir`, 시작 URL 등)을 고른 뒤 **Chrome + 실행 옵션**을 누릅니다. 오른쪽 끝의 ⋮ 버튼을 누르면 같은 내용을 터미널에서 실행할 수 있는 명령어(Windows / macOS)로 보여 줍니다.
 - 같은 Chrome 프로필이 이미 실행 중이면, 확인을 받은 뒤 기존 창을 닫고 새로 실행합니다. **저장하지 않은 작업은 사라질 수 있으니 주의하세요.**
-- **기본 Chrome 열기**는 기본 프로필로 Chrome을 옵션 없이 실행합니다. `--user-data-dir`로 연 Chrome이 떠 있으면 바로가기 아이콘으로는 기본 프로필 Chrome을 띄울 수 없는데, 이 버튼으로는 열 수 있습니다. 이미 실행 중이면 종료하고 다시 실행할지 묻습니다.
+- **Chrome**은 옵션도 `--user-data-dir`도 없이, 평소 쓰는 기본 프로필로 Chrome을 실행합니다. `--user-data-dir`로 연 Chrome이 떠 있으면 바로가기 아이콘으로는 기본 프로필 Chrome을 띄울 수 없는데, 이 버튼으로는 열 수 있습니다. 이미 실행 중이면 종료하고 다시 실행할지 묻습니다.
 - `--user-data-dir` 줄 오른쪽의 Chrome 버튼은 그 프로필로 다른 옵션 없이 Chrome을 엽니다. 화면의 스위치 설정은 바뀌지 않습니다.
 - 목록 위의 돋보기 버튼으로 모든 프로필을 검색할 수 있고, 편집기에서는 Ctrl+F(macOS는 Cmd+F)로 찾을 수 있습니다.
 - 목록 아래쪽의 **선택 N개** 옆 스위치를 끄면 켜져 있는 프로필이 한 번에 모두 꺼집니다. 켜진 프로필이 없으면 스위치는 비활성입니다. oeProxy 탭의 vhost 목록에도 같은 스위치가 있습니다.
 
 **`--proxy-server` 옵션** — 이 옵션을 켜고 실행하면 Chrome이 앱의 프록시(`36980` 포트)를 거칩니다. 프로필에 적은 도메인은 지정한 IP로, 나머지는 원래대로 연결되고, 오가는 요청을 Network 탭에서 확인할 수 있습니다.
+
+**개발용 DNS** — `--proxy-server` 아래 **Network 탭 자동 열기** 옆의 **DNS**를 켜고 DNS 서버의 IP(포트가 53이 아니면 `IP:포트`)를 입력하면, 프록시가 프로필에 없는 도메인을 그 DNS 서버에서만 찾습니다. 시스템 DNS로 넘어가지 않으므로, 개발용 DNS만으로 사이트가 열리는지(빠진 도메인이 없는지) 확인할 수 있습니다. 개발용 DNS가 모르거나 개발용 DNS에 닿지 않으면 접속에 실패합니다(502, Network 탭에서 DNS 실패로 표시). SSL 프록시로 복호화하는 도메인도 같습니다.
+- `--proxy-server`를 켰을 때만 쓸 수 있습니다. 프록시 서비스는 하나뿐이라, 켜져 있는 동안에는 이 프록시를 쓰는 휴대폰 같은 다른 기기에도 적용됩니다.
+- 켜고 끄거나 서버를 바꾸면 열려 있던 연결을 끊기 위해 프록시 서비스를 다시 시작합니다.
+- 짧은 이름(예: `devserver`)에는 PC의 DNS 검색 접미사가 붙지 않습니다. 전체 도메인으로 접속하세요.
+- IP 주소와 `localhost`는 DNS에 묻지 않습니다. 백업을 복원해도 이 스위치는 켜지지 않습니다.
 
 ### 휴대폰에서 쓰기
 
@@ -90,6 +96,8 @@ irm https://raw.githubusercontent.com/tricatch/oeHostsApp/master/install.ps1 | i
 2. 스위치를 켜면 바로 적용되고, 오른쪽 ROUTES에서 전체 설정을 확인할 수 있습니다.
 3. 브라우저가 그 도메인을 이 PC로 보내도록 oeHosts 프로필에 `127.0.0.1 도메인`을 추가합니다.
 
+vhost의 location에 쓰던 `header:`(요청 헤더 추가·삭제)는 없어졌습니다. 헤더는 Network 탭의 [Rewrite](#rewrite--요청응답-바꾸기)로 바꾸세요. `header:`가 남아 있는 vhost는 편집기에 오류로 표시되고 저장되지 않습니다.
+
 기본 설정에서는 같은 네트워크의 다른 기기도 접속할 수 있습니다(`0.0.0.0:443`). 이 PC에서만 쓰려면 설정 → oeProxy → 리버스 프록시에서 **127.0.0.1**을 선택하세요.
 
 ### SSL 프록시 — HTTPS 내용 보기
@@ -105,17 +113,59 @@ irm https://raw.githubusercontent.com/tricatch/oeHostsApp/master/install.ps1 | i
 
 > ⚠️ 복호화한 도메인은 로그인 정보와 쿠키까지 모두 화면에 보입니다. 본인 기기에서, 꼭 필요한 도메인에만 사용하세요.
 
+### Rewrite — 요청·응답 바꾸기
+
+SSL 프록시가 복호화하는 도메인과 vhost로 가는 요청의 헤더, 상태 코드, 응답 본문을 규칙대로 바꿉니다. 서버를 고치지 않고 API 응답을 목업으로 바꾸거나, 헤더를 붙이거나 지워 볼 때 씁니다.
+
+1. Network 탭에서 요청을 마우스 오른쪽 버튼으로 누르고 **이 요청으로 Rewrite 규칙 만들기**(또는 **이 응답 본문으로 Rewrite 규칙 만들기**)를 고릅니다. Network 탭 위쪽의 Rewrite 설정 버튼(연필이 있는 문서 모양)으로 직접 열어도 됩니다.
+2. 규칙을 고친 뒤 **적용**을 누르고, 왼쪽의 Rewrite 버튼을 눌러 켭니다.
+
+```yaml
+- name: 사용자 API 목업
+  match:
+    host: api.example.com      # *.example.com은 하위 도메인 전체
+    path: /v1/users/**         # 생략하면 모든 경로
+    method: [GET]              # 생략하면 모든 메서드
+  request:
+    header:
+      - "X-Debug: 1"           # 헤더 설정
+      - "--Cookie"             # 헤더 삭제
+    body:
+      replace: [ { find: "user", with: "admin" } ]   # 요청 본문 찾아 바꾸기
+  response:
+    # mock: true               # 서버에 보내지 않고 바로 응답
+    status: 200
+    header:
+      - "Content-Type: application/json"
+    body:
+      text: |
+        {"users": []}
+      # file: D:/mock/users.json   # 파일로 바꾸기 (절대 경로)
+      # replace:                     # 서버가 보낸 본문의 일부만 바꾸기
+      #   - { find: '"admin":false', with: '"admin":true' }
+      #   - { find: 'id=([0-9]+)', with: 'id=$1-test', regex: true }
+```
+
+- 켜진 규칙 중 요청에 맞는 것이 위에서부터 모두 적용됩니다. 상태 코드와 본문 전체(`text`/`file`)는 마지막 규칙이 이깁니다.
+- `mock: true`를 쓰면 요청을 서버에 보내지 않고 규칙의 상태 코드(기본 200)·헤더·본문으로 바로 응답합니다. 서버가 꺼져 있거나 아직 없는 API도 흉내 낼 수 있고, Network 탭 상세에 "Rewrite가 직접 응답함"으로 표시됩니다.
+- `replace`는 본문의 글자를 찾아 바꿉니다. `regex: true`면 Java 정규식이고 `$1`로 그룹을 쓸 수 있습니다. gzip·deflate로 압축된 본문도 풀어서 바꾸며, 16MB가 넘거나 텍스트가 아닌 본문은 그대로 보내고 Network 탭 헤더 탭에 이유를 보여 줍니다.
+- 설정 창 오른쪽 목록의 스위치로 규칙을 하나씩 켜고 끌 수 있습니다(텍스트의 `enabled`가 바뀌고, **적용**을 눌러야 반영됩니다).
+- 규칙의 도메인이 SSL 프록시에도 vhost에도 없으면 적용되지 않습니다. 이때 Rewrite 버튼이 주황색으로 바뀌고, 설정 창에서 그 도메인을 SSL 프록시에 바로 추가할 수 있습니다.
+- 바뀐 요청은 Network 탭 목록에서 경로 앞에 표시가 붙고, 헤더 탭에서 적용된 규칙과 바뀌기 전 헤더를 함께 볼 수 있습니다.
+- `Content-Length`, `Transfer-Encoding`, `Connection`, `Upgrade` 헤더는 바꿀 수 없습니다. 본문을 바꾸면 길이는 앱이 다시 계산합니다.
+- 켜져 있는 동안에는 프록시를 쓰는 휴대폰 같은 다른 기기에도 적용됩니다. 백업을 복원해도 Rewrite 스위치는 켜지지 않습니다.
+
 ### Network — 요청 확인
 
 프록시를 거친 요청이 위쪽 목록에 표시되고, 하나를 고르면 아래에서 헤더, 쿠키, 본문, WebSocket 메시지를 볼 수 있습니다. vhost로 연결된 요청과 복호화한 HTTPS는 내용까지 보이고, 그 밖의 HTTPS(회색 `CONNECT` 요청)는 도메인, 시간, 크기만 보입니다. 기록은 메모리에만 남고 파일로 저장되지 않습니다.
 
 ### AI 도구 — MCP · CLI
 
-"api.example.test는 지금 어느 IP로 연결돼?", "왜 502가 나?" 같은 질문에 Claude Code가 앱의 상태를 직접 조회해서 답할 수 있습니다. "이 도메인을 10.0.0.5로 보내는 프로필을 만들고 켜 줘"처럼 앱을 바꾸는 요청도 처리합니다.
+"api.example.test는 지금 어느 IP로 연결돼?", "왜 502가 나?" 같은 질문에 Claude Code가 앱의 상태를 직접 조회해서 답할 수 있습니다. "이 도메인을 10.0.0.5로 보내는 프로필을 만들고 켜 줘", "방금 실패한 API 응답을 빈 목록으로 목업해 줘"처럼 앱을 바꾸는 요청도 처리합니다. Network 탭의 요청 기록에는 적용된 Rewrite 규칙과 바뀌기 전 헤더도 함께 전달됩니다.
 
 - **MCP** — 설정 → 일반 → **AI 도구**에서 **명령어 복사**를 누르고, 터미널에 붙여 넣어 한 번 실행하면 Claude Code에 등록됩니다.
 - **CLI** — `java -jar <jar 경로> help`로 같은 기능을 명령줄에서 쓸 수 있습니다(결과는 JSON). 같은 화면의 **CLI 스킬** URL을 Claude Code에 알려 주면 스킬로 설치됩니다. 앱이 업데이트돼 스킬 내용이 바뀌면, Claude Code가 다음에 스킬을 쓸 때 새 버전을 알아채고 스스로 다시 받습니다.
-- **바꿀 수 있는 것** — 프로필·vhost·폴더 추가·수정·삭제·켜기/끄기·공유, Chrome 실행(설정대로 / 기본 Chrome / user-data-dir), SSL 프록시와 도메인, Network 캡처 시작·중지·지우기, Chrome 런처 옵션, User-Agent·URL 프리셋, 프록시 서비스 포트, 리버스 프록시 바인딩, 서비스 다시 시작. 화면에서 저장하지 않는 내용(형식이 틀린 프로필 등)은 거부합니다.
+- **바꿀 수 있는 것** — 프로필·vhost·폴더 추가·수정·삭제·켜기/끄기·공유, Chrome 실행(설정대로 / 기본 Chrome / user-data-dir), SSL 프록시와 도메인, Rewrite 켜기/끄기·규칙 바꾸기·추가·규칙별 켜기/끄기(캡처한 요청으로 규칙 초안 만들기 포함), Network 캡처 시작·중지·지우기, Chrome 런처 옵션, User-Agent·URL 프리셋, 프록시 서비스 포트, 리버스 프록시 바인딩, 서비스 다시 시작. 화면에서 저장하지 않는 내용(형식이 틀린 프로필 등)은 거부합니다.
 - **바꿀 수 없는 것** — CA 개인키·공유 키·접근 토큰 같은 비밀값, AI 도구(MCP) 설정 자체, CA 교체, 백업 덮어쓰기 복원, 다른 기기 접속 허용, 앱 업데이트.
 - 이 PC에서만 접속할 수 있고 접근 토큰이 필요합니다. 쿠키, 인증 헤더, 토큰처럼 보이는 값은 해시값으로 바꿔서 전달합니다.
 

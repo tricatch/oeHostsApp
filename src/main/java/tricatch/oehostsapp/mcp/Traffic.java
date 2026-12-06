@@ -24,7 +24,30 @@ public final class Traffic {
                         List<String> requestHeaders, List<String> responseHeaders,
                         byte[] requestBody, byte[] responseBody,
                         boolean requestBodyTooLarge, boolean responseBodyTooLarge, boolean bodiesDropped,
-                        long sent, long received, List<String> websocket) {}
+                        long sent, long received, List<String> websocket, Rewritten rewrite) {
+
+        /** An entry Rewrite did not touch. */
+        public Entry(String id, boolean reverseProxy, boolean tunnel, boolean decryptedWithoutRequest,
+                     long startedAt, long answeredAt, long endedAt,
+                     String method, String host, String path, String url, String client,
+                     Integer status, String failure,
+                     List<String> requestHeaders, List<String> responseHeaders,
+                     byte[] requestBody, byte[] responseBody,
+                     boolean requestBodyTooLarge, boolean responseBodyTooLarge, boolean bodiesDropped,
+                     long sent, long received, List<String> websocket) {
+            this(id, reverseProxy, tunnel, decryptedWithoutRequest, startedAt, answeredAt, endedAt, method, host, path, url,
+                    client, status, failure, requestHeaders, responseHeaders, requestBody, responseBody,
+                    requestBodyTooLarge, responseBodyTooLarge, bodiesDropped, sent, received, websocket, null);
+        }
+    }
+
+    /**
+     * What Rewrite did to a request of the reverse proxy (the entry's headers are the ones sent): the
+     * rules that applied, why a change was not made ({@code RewriteRules.N_*}) or null, whether it
+     * answered without the upstream, and the headers as received, null where it changed none.
+     */
+    public record Rewritten(List<String> rules, String note, boolean mocked,
+                            List<String> receivedRequestHeaders, List<String> receivedResponseHeaders) {}
 
     /** The rows, oldest first, and whether the capture is running. */
     public record Snapshot(boolean capturing, List<Entry> entries) {

@@ -434,6 +434,7 @@ final class ItemPanel {
         if (it == null) return;
         render();
         activate(it.id);
+        tree.scrollToActive();
         hooks.changed();
     }
 
@@ -446,6 +447,7 @@ final class ItemPanel {
         }
         render();
         activate(it.id);
+        tree.scrollToActive();
         hooks.changed();
         ctx.toast(ctx.m("toast.merge.saved"));
     }
@@ -500,6 +502,7 @@ final class ItemPanel {
         if (last != null) {
             render();
             activate(last.id);
+            tree.scrollToActive();
             hooks.changed();
         }
         if (invalid != null) OeDialog.info(ctx, ctx.m(spec.importKey()), invalid);
@@ -524,10 +527,14 @@ final class ItemPanel {
         ownImportKey = key;
     }
 
-    /** Shows items another import added to the store; the open item stays open. */
+    /**
+     * Shows items another import added to the store; the open item stays open. Scrolls to the end of
+     * the list, where imports are added, so they can be seen in a long list.
+     */
     void imported() {
         render();
         if (active == null) openFirst();
+        tree.scrollToEnd();
         hooks.changed();
     }
 

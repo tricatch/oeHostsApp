@@ -33,9 +33,14 @@ import java.util.zip.InflaterInputStream;
  */
 public final class ProxyMonitor implements HttpEventConsumer {
 
-    /** One proxy event; {@code headers} are the raw lines (first line = request/status line). */
+    /**
+     * One proxy event; {@code headers} are the raw lines (first line = request/status line).
+     * {@code rules} and {@code note} are a REQ_REWRITE/RES_REWRITE's: the Rewrite rules applied, and
+     * why a rule's body was not sent ({@code RewriteRules.N_*}) or null. {@code mocked}: a
+     * RES_REWRITE the rules answered themselves, without sending the request upstream.
+     */
     public record Event(String rid, HttpEventType type, long timestamp, List<String> headers, byte[] body,
-                        Integer opcode, String wsDirection) {}
+                        Integer opcode, String wsDirection, List<String> rules, String note, boolean mocked) {}
 
     private static final int MAX_DECODED_BYTES = 8 * 1024 * 1024;
 
@@ -74,7 +79,7 @@ public final class ProxyMonitor implements HttpEventConsumer {
         try {
             if (e.getType() == null || e.getRid() == null) return;
             sink.accept(new Event(e.getRid(), e.getType(), e.getTimestamp(), lines(e.getHeaders()), e.getBody(),
-                    e.getOpcode(), e.getWsDirection()));
+                    e.getOpcode(), e.getWsDirection(), e.getRules() == null ? List.of() : List.copyOf(e.getRules()), e.getNote(), e.isMocked()));
         } catch (RuntimeException ignored) {
             // A monitor must never break event delivery (an exception would unsubscribe it).
         }

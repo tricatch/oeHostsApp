@@ -160,6 +160,7 @@ public final class ProxyRuntime {
             ReverseProxyServer.setDefaultOwner(OWNER);
             ReverseProxyServer.setVirtualHostsLoader((owner, clientIp) -> loadVirtualHosts(store));
             ReverseProxyServer.setErrorPageRenderer(new LoggingErrors(store));
+            Rewrite.apply(store);
 
             // SSLPassServer binds on an executor thread and only logs a failure there, so check the
             // port first to be able to show why the proxy is not running.

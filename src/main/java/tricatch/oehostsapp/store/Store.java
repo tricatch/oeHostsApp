@@ -643,6 +643,7 @@ public final class Store {
         if (hosts) {
             data.hosts = from.hosts;
             data.hostsFolders = from.hostsFolders;
+            from.launcher.devDns = data.launcher.devDns; // a backup never turns the development DNS on
             data.launcher = from.launcher;
         }
         if (vhosts) {
@@ -651,6 +652,7 @@ public final class Store {
         }
         if (settings) {
             from.settings.sslProxy.enabled = data.settings.sslProxy.enabled;
+            from.settings.rewrite.enabled = data.settings.rewrite.enabled; // nor Rewrite
             from.settings.mcp.enabled = data.settings.mcp.enabled;
             from.settings.mcp.traffic = data.settings.mcp.traffic;
             data.settings = from.settings;

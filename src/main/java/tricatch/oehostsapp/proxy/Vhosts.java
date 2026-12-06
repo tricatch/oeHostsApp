@@ -66,8 +66,6 @@ public final class Vhosts {
      */
     private static final Pattern DOMAIN = Pattern.compile(
             "^(?=.{1,253}$)(?!(?:.*\\.)?[0-9]+$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$");
-    /** An HTTP header name (RFC 9110 token). */
-    private static final Pattern HEADER_NAME = Pattern.compile("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$");
     private static final Set<String> ROOT_KEYS = Set.of("virtual");
     private static final Set<String> VHOST_KEYS = Set.of("domain", "location");
     private static final Set<String> LOCATION_KEYS = Set.of("host", "path", "header");
@@ -77,7 +75,8 @@ public final class Vhosts {
      * Beyond proxy.pebble's {@code validateSchema} it checks what oe-proxy would otherwise ignore
      * or reject when it loads the routes ({@code VirtualHostUtil}, {@code PassRequestExecutor}):
      * unknown or repeated keys, a domain that is not a bare host name or appears twice, a host that
-     * is not an http/https origin, a path not starting with {@code /}, a malformed header rule.
+     * is not an http/https origin, a path not starting with {@code /}, a {@code header} rule
+     * (no longer supported: the Network tab's Rewrite rules change headers).
      */
     public static List<Problem> problems(String content) {
         List<Problem> out = new ArrayList<>();
@@ -145,20 +144,9 @@ public final class Vhosts {
             }
         }
 
+        // A location's "header" rules were replaced by the Network tab's Rewrite rules.
         Node header = lk.get("header");
-        if (header == null) return;
-        if (!(header instanceof SequenceNode headers)) {
-            out.add(new Problem(line(header), lp, "proxy.validate.header.array", null));
-            return;
-        }
-        for (Node e : headers.getValue()) {
-            String s = text(e);
-            // "--Name" removes a header, "Name: value" sets one (how PassRequestExecutor applies them).
-            boolean ok = s != null && (s.startsWith("--")
-                    ? HEADER_NAME.matcher(s.substring(2).trim()).matches()
-                    : s.indexOf(':') > 0 && HEADER_NAME.matcher(s.substring(0, s.indexOf(':')).trim()).matches());
-            if (!ok) out.add(new Problem(line(e), lp, "app.proxy.invalid.header", null));
-        }
+        if (header != null) out.add(new Problem(line(header), lp, "app.proxy.header.removed", null));
     }
 
     /**
@@ -232,6 +220,21 @@ public final class Vhosts {
         } catch (JsonProcessingException e) {
             return "";
         }
+    }
+
+    /** The domains (lower case) the merged {@code contents} serve. */
+    public static Set<String> domains(List<String> contents) {
+        Set<String> out = new HashSet<>();
+        String merged = merge(contents);
+        if (merged.isEmpty()) return out;
+        try {
+            for (JsonNode e : YAML.readTree(merged).path("virtual")) {
+                if (e.path("domain").isTextual()) out.add(e.path("domain").asText().toLowerCase(Locale.ROOT));
+            }
+        } catch (JsonProcessingException ignored) {
+            // merge wrote it: it parses
+        }
+        return out;
     }
 
     /** {@link #merge} with oeHub's placeholders filled in: what the proxy serves. */
