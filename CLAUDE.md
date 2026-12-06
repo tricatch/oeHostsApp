@@ -63,7 +63,7 @@ oeHostsApp is a standalone Java Swing (FlatLaf) desktop port of oeHub's oeHosts 
   - Its UI is on the Network tab only: one two-part button `[switch | settings]` in the navbar (`SslProxyControls`; both halves use lock icons and change color and shackle together, so it never looks like the app's settings gear) and the settings as a dialog (`SslProxyDialog`). There is no settings page for it and no second switch in the dialog.
   - The recent-domain list holds domain names in memory only: never save it, and never record paths, headers or bodies there.
   - LittleProxy's idle timeout stays longer than oe-proxy's WebSocket and SSL proxy read timeouts (5 minutes): its timer runs on tunnels too.
-  - It needs oe-proxy 0.3.1, which needs gotpache-keytool 0.1.1: publish in that order before an app release.
+  - It needs oe-proxy 0.3.1 or later (Rewrite needs 0.4.0), which needs gotpache-keytool 0.1.1: publish in that order before an app release.
 - The development DNS (`DevDns`, wire protocol in `DnsQuery`, written on the JDK alone: no DNS library, nothing native) is a launcher option that acts on the proxy service. Keep these properties (the owner's decisions):
   - In force only while `launcher.proxyServer`, `launcher.devDns` and a valid `launcher.devDnsServer` (an IP address, optional port, 53 by default) are all set (`DevDns.inForce`). Its switch sits under `--proxy-server` with the Network tab switch, and is disabled while `--proxy-server` is off.
   - The order is the oeHosts profiles, then this one server only: a name it does not know fails, it never falls back to the system DNS (the point is to check what works with the development DNS alone). IP addresses and localhost names are never asked.
