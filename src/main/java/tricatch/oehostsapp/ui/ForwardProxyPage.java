@@ -54,12 +54,13 @@ final class ForwardProxyPage {
     }
 
     /**
-     * The devices answered on screen (saved until removed), one row each: address with allowed or
-     * refused, a short device name from the User-Agent (the full one as tooltip) and a delete button;
-     * below, a button that removes them all after asking.
+     * The devices answered on screen (saved until removed), one row each: address, the model or
+     * else the OS its requests named (once one did), allowed or refused, and a delete button; below,
+     * a button that removes them all after asking. Devices are told apart by address: the model
+     * and OS are only a hint (whatever the device sent).
      */
     private JComponent devices() {
-        // One grid for all rows, so the columns (address | state | device | delete) line up from row
+        // One grid for all rows, so the columns (address | device | state | delete) line up from row
         // to row and the texts of a row share one baseline.
         JPanel list = new JPanel(new GridBagLayout());
         list.setOpaque(false);
@@ -80,15 +81,13 @@ final class ForwardProxyPage {
             for (ClientAccess.Entry e : all) {
                 JTextField ip = value(e.ip());
                 ip.setColumns(0);
+                // Whatever the device sent: shown as plain text.
+                JLabel device = new JLabel(e.device() == null ? "" : Ui.plain(e.device()));
+                device.setFont(Ui.font(Font.PLAIN, 12.5f));
+                device.setForeground(Ui.MUTED);
                 JLabel state = new JLabel(ctx.m(e.allowed() ? "app.access.allowed" : "app.access.denied"));
                 state.setFont(Ui.font(Font.BOLD, 12f));
                 state.setForeground(e.allowed() ? Ui.BC700 : Ui.DANGER);
-                // The User-Agent is whatever the device sent, also one that was refused.
-                JLabel model = new JLabel(Ui.plain(UaSummary.of(e.userAgent())));
-                model.setFont(Ui.font(Font.PLAIN, 12.5f));
-                model.setForeground(Ui.MUTED);
-                model.setToolTipText(Ui.plain(e.userAgent()));
-                model.setMinimumSize(new Dimension(0, model.getPreferredSize().height));
                 JButton remove = Ui.iconButton("trash", ctx.m("app.access.devices.remove"), true, () -> ClientAccess.forget(e.ip()));
                 GridBagConstraints c = new GridBagConstraints();
                 c.gridy = y++;
@@ -97,14 +96,12 @@ final class ForwardProxyPage {
                 c.gridx = 0;
                 list.add(ip, c);
                 c.gridx = 1;
-                list.add(state, c);
+                list.add(device, c);
                 c.gridx = 2;
-                c.weightx = 1;
-                c.fill = GridBagConstraints.HORIZONTAL;
-                list.add(model, c);
+                c.weightx = 1; // takes the rest of the row, so the delete buttons line up on the right
+                list.add(state, c);
                 c.gridx = 3;
                 c.weightx = 0;
-                c.fill = GridBagConstraints.NONE;
                 c.anchor = GridBagConstraints.CENTER;
                 c.insets = new Insets(Ui.px(2), 0, Ui.px(2), 0);
                 list.add(remove, c);

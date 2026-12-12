@@ -8,7 +8,10 @@ import tricatch.oehostsapp.store.Store;
 import tricatch.oehostsapp.web.PhoneSetup;
 import tricatch.oehostsapp.web.ShareServer;
 
+import tricatch.oe.proxy.ReverseProxyServer;
+
 import io.netty.buffer.Unpooled;
+import io.netty.channel.Channel;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.handler.codec.DateFormatter;
 import io.netty.handler.codec.http.DefaultFullHttpResponse;
@@ -39,6 +42,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * The proxy service: LittleProxy on {@code <settings.fwdproxy.port>} on every network interface.
@@ -117,6 +122,8 @@ public final class ForwardProxy {
         store = s;
         ShareServer.init(s);
         ClientAccess.attach(s);
+        ClientAccess.setRevoker(ForwardProxy::closeConnections);
+        ReverseProxyServer.setRequestObserver(ForwardProxy::decrypted);
         SslProxy.attach(s);
         DevDns.attach(s);
         int p;
@@ -179,10 +186,16 @@ public final class ForwardProxy {
                         if (seen != null) seen.requestPart(httpObject);
                         return null;
                     }
-                    ClientAccess.Decision d = ClientAccess.check(client, req.headers().get(HttpHeaderNames.USER_AGENT));
+                    // Tracked before the check, so a refusal taken right after it still finds this one.
+                    if (ctx != null) track(client, ctx.channel());
+                    ClientAccess.Decision d = ClientAccess.check(client);
                     if (d != ClientAccess.Decision.ALLOWED) {
                         log.info("proxy service: {} refused ({})", client == null ? "?" : client.getHostAddress(), d);
                         return refused(req, d);
+                    }
+                    if (client != null) {
+                        ClientAccess.seen(client.getHostAddress(), req.headers().get(HttpHeaderNames.USER_AGENT),
+                                req.headers().get(CH_MODEL));
                     }
                     Target t = target(req);
                     if (t == null) {
@@ -221,6 +234,7 @@ public final class ForwardProxy {
                 @Override
                 public void proxyToServerConnectionSucceeded(ChannelHandlerContext serverCtx) {
                     if (seen != null) seen.connected();
+                    if (client != null && serverCtx != null) dialed(serverCtx.channel(), client);
                 }
 
                 @Override
@@ -243,6 +257,54 @@ public final class ForwardProxy {
             };
         }
     };
+
+    /** The open client connections per address, so a device that is refused can be cut off. */
+    private static final Map<String, Set<Channel>> open = new ConcurrentHashMap<>();
+
+    static void track(InetAddress client, Channel ch) {
+        if (client == null) return;
+        String ip = client.getHostAddress();
+        if (open.computeIfAbsent(ip, k -> ConcurrentHashMap.newKeySet()).add(ch)) {
+            ch.closeFuture().addListener(f -> open.computeIfPresent(ip, (k, set) -> {
+                set.remove(ch);
+                return set.isEmpty() ? null : set;
+            }));
+        }
+    }
+
+    /**
+     * Closes every connection {@code ip} has open: kept-alive ones and HTTPS tunnels, which pass
+     * bytes without another request to check. LittleProxy then closes their server side.
+     */
+    static void closeConnections(String ip) {
+        Set<Channel> set = open.remove(ip);
+        if (set == null) return;
+        for (Channel ch : set) ch.close();
+        log.info("proxy service: closed {} connection(s) of {}", set.size(), ip);
+    }
+
+    /** The header Chrome names the device model in, for sites that asked for it. */
+    static final String CH_MODEL = "Sec-CH-UA-Model";
+
+    /**
+     * The local end of each open connection the service dialed for a client -> that client's
+     * address. A tunnel to the embedded reverse proxy (the SSL proxy, a vhost) shows up there as a
+     * client at this local end, which is how {@link #decrypted} finds the device.
+     */
+    private static final Map<InetSocketAddress, String> dialedFor = new ConcurrentHashMap<>();
+
+    static void dialed(Channel server, InetAddress client) {
+        if (!(server.localAddress() instanceof InetSocketAddress local)) return;
+        String ip = client.getHostAddress();
+        dialedFor.put(local, ip);
+        server.closeFuture().addListener(f -> dialedFor.remove(local, ip));
+    }
+
+    /** A request the embedded reverse proxy read: keeps what it names about the device that sent it. */
+    static void decrypted(InetSocketAddress from, java.util.function.Function<String, String> header) {
+        String ip = dialedFor.get(from);
+        if (ip != null) ClientAccess.seen(ip, header.apply("User-Agent"), header.apply(CH_MODEL));
+    }
 
     /** A request addressed to the service itself, with its path (query dropped). */
     record Target(String path) {}
