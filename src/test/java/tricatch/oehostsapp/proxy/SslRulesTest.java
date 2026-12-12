@@ -18,11 +18,12 @@ class SslRulesTest {
     }
 
     @Test
-    void aWildcardIsEveryLevelBelowButNotTheNameItself() {
+    void aWildcardIsTheNameItselfAndEveryLevelBelow() {
         SslRules r = SslRules.parse("*.example.com");
         assertTrue(r.matches("a.example.com"));
         assertTrue(r.matches("a.b.c.example.com"));
-        assertFalse(r.matches("example.com"));
+        assertTrue(r.matches("example.com"));
+        assertTrue(r.matches("Example.com."));
         assertFalse(r.matches("notexample.com"));
     }
 
@@ -42,7 +43,8 @@ class SslRulesTest {
         }
         SslRules below = SslRules.parse("*\n!*.bank.example");
         assertFalse(below.matches("www.bank.example"));
-        assertTrue(below.matches("bank.example"));
+        assertFalse(below.matches("bank.example"));
+        assertTrue(below.matches("notbank.example"));
     }
 
     @Test

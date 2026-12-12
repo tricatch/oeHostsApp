@@ -121,7 +121,7 @@ public final class MainWindow {
     private static boolean asking;
 
     /**
-     * Asks whether a device may use the proxy service: its address and User-Agent, Allow or Deny.
+     * Asks whether a device may use the proxy service: its address, Allow or Deny.
      * Closing the dialog denies. The window comes to the front first, since the request usually
      * arrives while the user is on the phone or another PC. EDT only.
      */
@@ -146,12 +146,7 @@ public final class MainWindow {
                     Dialogs.fixWidth(note, 520);
                     JTextField[] v = new JTextField[1];
                     JPanel info = SettingsKit.table(new String[][]{{ctx.m("app.access.ip"), req.ip()}}, v);
-                    // The User-Agent is long and tells the devices apart: wrapped in full, not cut off.
-                    JLabel uaLabel = SettingsKit.label(ctx.m("app.access.ua"));
-                    JTextArea ua = OeDialog.script(req.userAgent() == null || req.userAgent().isBlank() ? "-" : req.userAgent());
-                    ua.setWrapStyleWord(true);
-                    Dialogs.fixWidth(ua, 520);
-                    d.body(OeDialog.stack(12, note, info, OeDialog.stack(6, uaLabel, ua)));
+                    d.body(OeDialog.stack(12, note, info));
                     d.button(ctx.m("app.access.allow"), true, () -> {
                         allow[0] = true;
                         d.dispose();

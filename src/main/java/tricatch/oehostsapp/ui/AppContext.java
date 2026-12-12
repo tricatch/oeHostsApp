@@ -145,7 +145,7 @@ public final class AppContext {
         return frame;
     }
 
-    /** Short notice at the bottom of the window ({@code showToast} in util.js). */
+    /** Short notice at the top of the window, below the navbar ({@code showToast} in util.js). */
     public void toast(String text) {
         if (frame != null) Toast.show(frame, text);
     }

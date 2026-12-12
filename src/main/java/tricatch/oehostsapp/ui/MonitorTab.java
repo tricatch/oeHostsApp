@@ -165,6 +165,8 @@ public final class MonitorTab extends JPanel {
     private int contentRows, tunnelRows;
 
     private JButton recordBtn;
+    /** {@code [capture | clear]}: white while capturing, like the SSL proxy's pair while it is on. */
+    private JPanel capturePair;
     private JButton filterBtn;
     private boolean recording = true;
     private Runnable gotoCa = () -> {};
@@ -214,7 +216,7 @@ public final class MonitorTab extends JPanel {
                 setForeground(r < visible.size() && visible.get(r).tunnel ? TUNNEL_TEXT : Ui.TEXT);
                 if (c == 5 && v instanceof Integer code) setForeground(code >= 500 ? Ui.DANGER : code >= 400 ? new Color(0xb8860b) : Ui.BC700);
                 // A request or response Rewrite changed: marked in front of its path.
-                setIcon(c == 2 && r < visible.size() && visible.get(r).rewritten() ? Ui.icon("replace", 13, Ui.BC700) : null);
+                setIcon(c == 2 && r < visible.size() && visible.get(r).rewritten() ? Ui.icon("pencil-sparkles", 13, Ui.BC700) : null);
                 setHorizontalAlignment(c >= 4 ? RIGHT : LEFT);
                 return this;
             }
@@ -318,7 +320,7 @@ public final class MonitorTab extends JPanel {
     }
 
     private JMenuItem menuItem(String text, boolean enabled, Runnable action) {
-        JMenuItem item = new JMenuItem(text, Ui.icon("replace", 14, enabled ? Ui.BC700 : Ui.NAV_ICON_DISABLED));
+        JMenuItem item = new JMenuItem(text, Ui.icon("pencil-sparkles", 14, enabled ? Ui.BC700 : Ui.NAV_ICON_DISABLED));
         item.putClientProperty("FlatLaf.style", "selectionInsets:0,6,0,6; selectionArc:6;"
                 + " selectionBackground:#dff2b8; selectionForeground:#3a6b10");
         item.setEnabled(enabled);
@@ -415,17 +417,21 @@ public final class MonitorTab extends JPanel {
         ((CardLayout) panelCards.getLayout()).show(panelCards, TABS[index]);
     }
 
-    /** Navbar actions of the Network tab: start/stop capture, clear, the filter, and the SSL proxy's switch and settings. */
+    /** Navbar actions of the Network tab: start/stop capture, clear, and the SSL proxy's and Rewrite's switch and settings. */
     public JComponent navActions() {
         JPanel p = new JPanel(new FlowLayout(FlowLayout.CENTER, Ui.px(6), 0));
         p.setOpaque(false);
-        recordBtn = Ui.navIconButton("circle-stop", ctx.m("app.monitor.stop"), this::toggleRecording);
+        recordBtn = Ui.navPairButton(null, this::toggleRecording);
+        JButton clearBtn = Ui.navPairButton(ctx.m("tooltip.clear"), this::clear);
+        clearBtn.setIcon(Ui.icon("brush-cleaning", 15, Ui.NAV_ICON));
+        clearBtn.setRolloverIcon(Ui.icon("brush-cleaning", 15, Ui.NAV_ICON_HOVER));
+        capturePair = Ui.navPair(recordBtn, clearBtn);
         showRecording(recordBtn);
-        p.add(recordBtn);
-        p.add(Ui.navIconButton("brush-cleaning", ctx.m("tooltip.clear"), this::clear));
+        p.add(capturePair);
+        // The "with content only" filter is hidden for now (the owner's decision: its meaning is
+        // unclear); built but not added, so every row shows.
         filterBtn = Ui.navIconButton("list-filter", null, this::toggleFilter);
         showFilter();
-        p.add(filterBtn);
         p.add(Box.createHorizontalStrut(Ui.px(8))); // sets the SSL proxy's group apart
         p.add(ssl.panel);
         p.add(rewrite.panel);
@@ -438,6 +444,8 @@ public final class MonitorTab extends JPanel {
         b.setRolloverIcon(Ui.icon(icon, 15, recording ? Ui.DANGER : Ui.NAV_ICON_HOVER));
         b.setDisabledIcon(Ui.icon(icon, 15, Ui.NAV_ICON_DISABLED));
         b.setToolTipText(ctx.m(recording ? "app.monitor.stop" : "app.monitor.start"));
+        capturePair.putClientProperty(Ui.NAV_ON, recording);
+        capturePair.repaint();
     }
 
     private void startCapture() {
@@ -601,6 +609,9 @@ public final class MonitorTab extends JPanel {
         });
         if (changed.isEmpty()) return;
 
+        // Follows the new rows while the list is scrolled to its end, with a row selected or not;
+        // scrolled up (to read an older row), it stays where it is.
+        boolean follow = atEnd();
         int firstNew = visible.size();
         for (Row r : added) if (shows(r)) visible.add(r);
         if (visible.size() > firstNew) model.fireTableRowsInserted(firstNew, visible.size() - 1);
@@ -609,12 +620,16 @@ public final class MonitorTab extends JPanel {
         // Repaints what is on screen, whatever the size of the batch.
         if (!visible.isEmpty()) model.fireTableRowsUpdated(0, visible.size() - 1);
         showCard();
+        if (follow && !added.isEmpty() && !visible.isEmpty()) table.scrollRectToVisible(table.getCellRect(visible.size() - 1, 0, true));
         int selected = table.getSelectedRow();
-        if (selected < 0) {
-            if (!added.isEmpty() && !visible.isEmpty()) table.scrollRectToVisible(table.getCellRect(visible.size() - 1, 0, true));
-        } else if (selected < visible.size() && changed.contains(visible.get(selected))) {
-            populate(selected);
-        }
+        if (selected >= 0 && selected < visible.size() && changed.contains(visible.get(selected))) populate(selected);
+    }
+
+    /** Whether the table's last row is in view (or every row fits). */
+    private boolean atEnd() {
+        if (!(table.getParent() instanceof JViewport vp)) return true;
+        Rectangle view = vp.getViewRect();
+        return view.y + view.height >= table.getHeight() - table.getRowHeight();
     }
 
     private void repaintLive() {

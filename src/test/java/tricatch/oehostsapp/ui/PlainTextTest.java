@@ -25,10 +25,4 @@ class PlainTextTest {
         for (String s : List.of("", "api.example.com", "<htm", "a <html> b")) assertSame(s, Ui.plain(s));
         assertNull(Ui.plain(null));
     }
-
-    @Test
-    void aDeviceNameTakenFromItsUserAgentIsPlainToo() {
-        String model = UaSummary.of("Mozilla/5.0 (Linux; Android 14; <html><i>x) Chrome/120.0");
-        assertFalse(BasicHTML.isHTMLString(Ui.plain(model)), model);
-    }
 }

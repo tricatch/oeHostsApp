@@ -22,19 +22,23 @@ public final class Settings {
         public List<Device> devices = new ArrayList<>();
     }
 
-    /** A device other than this PC and the answer given for it. */
+    /**
+     * A device other than this PC and the answer given for it, with the model and OS its requests
+     * named (null until one did; only a hint, see {@code proxy.ClientAccess.seen}).
+     */
     public static class Device {
         public String ip;
-        /** The User-Agent of its first request (may be null). */
-        public String userAgent;
         public boolean allowed;
+        public String model;
+        public String os;
 
         public Device() {}
 
-        public Device(String ip, String userAgent, boolean allowed) {
+        public Device(String ip, boolean allowed, String model, String os) {
             this.ip = ip;
-            this.userAgent = userAgent;
             this.allowed = allowed;
+            this.model = model;
+            this.os = os;
         }
     }
 

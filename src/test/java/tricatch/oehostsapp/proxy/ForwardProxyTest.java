@@ -227,32 +227,116 @@ class ForwardProxyTest {
         try {
             InetAddress phone = InetAddress.getByAddress(new byte[]{(byte) 203, 0, 113, 7});
             // This PC itself is never asked.
-            assertEquals(ClientAccess.Decision.ALLOWED, ClientAccess.check(InetAddress.getLoopbackAddress(), "x"));
+            assertEquals(ClientAccess.Decision.ALLOWED, ClientAccess.check(InetAddress.getLoopbackAddress()));
             for (Network.Lan l : Network.addresses()) {
-                assertEquals(ClientAccess.Decision.ALLOWED, ClientAccess.check(InetAddress.getByName(l.ip()), "x"), l.ip());
+                assertEquals(ClientAccess.Decision.ALLOWED, ClientAccess.check(InetAddress.getByName(l.ip())), l.ip());
             }
             assertTrue(asked.isEmpty());
 
             // Another device: asked once, refused while waiting.
-            assertEquals(ClientAccess.Decision.PENDING, ClientAccess.check(phone, "Phone UA"));
-            assertEquals(ClientAccess.Decision.PENDING, ClientAccess.check(phone, "Phone UA"));
+            assertEquals(ClientAccess.Decision.PENDING, ClientAccess.check(phone));
+            assertEquals(ClientAccess.Decision.PENDING, ClientAccess.check(phone));
             assertEquals(1, asked.size());
-            assertEquals(new ClientAccess.Request("203.0.113.7", "Phone UA"), asked.get(0));
+            assertEquals(new ClientAccess.Request("203.0.113.7"), asked.get(0));
 
             ClientAccess.decide(asked.get(0), true);
-            assertEquals(ClientAccess.Decision.ALLOWED, ClientAccess.check(phone, "Phone UA"));
-            assertEquals(java.util.List.of(new ClientAccess.Entry("203.0.113.7", "Phone UA", true)), ClientAccess.decisions());
+            assertEquals(ClientAccess.Decision.ALLOWED, ClientAccess.check(phone));
+            assertEquals(java.util.List.of(new ClientAccess.Entry("203.0.113.7", true)), ClientAccess.decisions());
 
             // Cleared: asked again; a refusal holds.
             ClientAccess.clear();
-            assertEquals(ClientAccess.Decision.PENDING, ClientAccess.check(phone, null));
+            assertEquals(ClientAccess.Decision.PENDING, ClientAccess.check(phone));
             assertEquals(2, asked.size());
             ClientAccess.decide(asked.get(1), false);
-            assertEquals(ClientAccess.Decision.DENIED, ClientAccess.check(phone, null));
+            assertEquals(ClientAccess.Decision.DENIED, ClientAccess.check(phone));
             assertEquals(2, asked.size());
         } finally {
             ClientAccess.setAsker(null);
             ClientAccess.clear();
+        }
+    }
+
+    @Test
+    void refusingOrRemovingADeviceClosesItsOpenConnections() throws Exception {
+        ClientAccess.attach(null);
+        ClientAccess.clear();
+        java.util.List<ClientAccess.Request> asked = new java.util.ArrayList<>();
+        ClientAccess.setAsker(asked::add);
+        ClientAccess.setRevoker(ForwardProxy::closeConnections);
+        try {
+            InetAddress phone = InetAddress.getByAddress(new byte[]{(byte) 203, 0, 113, 12});
+            InetAddress tablet = InetAddress.getByAddress(new byte[]{(byte) 203, 0, 113, 13});
+            ClientAccess.check(phone);
+            ClientAccess.decide(asked.get(0), true);
+            ClientAccess.check(tablet);
+            ClientAccess.decide(asked.get(1), true);
+
+            // An HTTPS tunnel opened while allowed passes bytes without another check.
+            var tunnel = new io.netty.channel.embedded.EmbeddedChannel();
+            var keepAlive = new io.netty.channel.embedded.EmbeddedChannel();
+            var other = new io.netty.channel.embedded.EmbeddedChannel();
+            ForwardProxy.track(phone, tunnel);
+            ForwardProxy.track(phone, keepAlive);
+            ForwardProxy.track(tablet, other);
+
+            ClientAccess.forget("203.0.113.12");
+            assertFalse(tunnel.isOpen());
+            assertFalse(keepAlive.isOpen());
+            assertTrue(other.isOpen(), "another device keeps its connections");
+
+            // Asked again and refused: a connection opened meanwhile is closed, too.
+            ClientAccess.check(phone);
+            var again = new io.netty.channel.embedded.EmbeddedChannel();
+            ForwardProxy.track(phone, again);
+            ClientAccess.decide(asked.get(2), false);
+            assertFalse(again.isOpen());
+
+            ClientAccess.clear();
+            assertFalse(other.isOpen());
+        } finally {
+            ClientAccess.setAsker(null);
+            ClientAccess.setRevoker(null);
+            ClientAccess.clear();
+        }
+    }
+
+    @Test
+    void keepsTheModelOrOsAListedDeviceNames() throws Exception {
+        Path file = dir.resolve("data.json");
+        java.util.List<ClientAccess.Request> asked = new java.util.ArrayList<>();
+        ClientAccess.setAsker(asked::add);
+        try {
+            ClientAccess.attach(Store.open(file));
+            ClientAccess.clear();
+            String reduced = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36";
+            // Not listed yet: nothing is kept.
+            ClientAccess.seen("203.0.113.20", reduced, null);
+            assertTrue(ClientAccess.decisions().isEmpty());
+
+            ClientAccess.check(InetAddress.getByAddress(new byte[]{(byte) 203, 0, 113, 20}));
+            ClientAccess.decide(asked.get(0), true);
+            assertNull(ClientAccess.decisions().get(0).device(), "only the address at first");
+
+            ClientAccess.seen("203.0.113.20", reduced, null);
+            assertEquals(new ClientAccess.Entry("203.0.113.20", true, null, "Android"), ClientAccess.decisions().get(0));
+            ClientAccess.seen("203.0.113.20", "okhttp/4.12.0", null); // names nothing: kept as it was
+            ClientAccess.seen("203.0.113.20", "Dalvik/2.1.0 (Linux; U; Android 14; SM-S918N Build/UP1A)", null);
+            ClientAccess.Entry e = ClientAccess.decisions().get(0);
+            assertEquals(new ClientAccess.Entry("203.0.113.20", true, "SM-S918N", "Android 14"), e);
+            assertEquals("SM-S918N", e.device());
+            // Once the model is known, later requests change nothing.
+            ClientAccess.seen("203.0.113.20", "Mozilla/5.0 (Linux; Android 14; Pixel 8)", null);
+            assertEquals(e, ClientAccess.decisions().get(0));
+
+            // Saved, and kept when the answer changes.
+            ClientAccess.attach(Store.open(file));
+            assertEquals(java.util.List.of(e), ClientAccess.decisions());
+            ClientAccess.decide(new ClientAccess.Request("203.0.113.20"), false);
+            assertEquals(new ClientAccess.Entry("203.0.113.20", false, "SM-S918N", "Android 14"), ClientAccess.decisions().get(0));
+        } finally {
+            ClientAccess.setAsker(null);
+            ClientAccess.clear();
+            ClientAccess.attach(null);
         }
     }
 
@@ -266,22 +350,22 @@ class ForwardProxyTest {
             ClientAccess.clear();
             InetAddress phone = InetAddress.getByAddress(new byte[]{(byte) 203, 0, 113, 8});
             InetAddress tablet = InetAddress.getByAddress(new byte[]{(byte) 203, 0, 113, 9});
-            ClientAccess.check(phone, "Phone UA");
-            ClientAccess.check(tablet, "Tablet UA");
+            ClientAccess.check(phone);
+            ClientAccess.check(tablet);
             ClientAccess.decide(asked.get(0), true);
             ClientAccess.decide(asked.get(1), false);
 
             // As after a restart: a fresh store from the same file brings the answers back.
             ClientAccess.attach(Store.open(file));
-            assertEquals(java.util.List.of(new ClientAccess.Entry("203.0.113.8", "Phone UA", true),
-                    new ClientAccess.Entry("203.0.113.9", "Tablet UA", false)), ClientAccess.decisions());
-            assertEquals(ClientAccess.Decision.ALLOWED, ClientAccess.check(phone, null));
-            assertEquals(ClientAccess.Decision.DENIED, ClientAccess.check(tablet, null));
+            assertEquals(java.util.List.of(new ClientAccess.Entry("203.0.113.8", true),
+                    new ClientAccess.Entry("203.0.113.9", false)), ClientAccess.decisions());
+            assertEquals(ClientAccess.Decision.ALLOWED, ClientAccess.check(phone));
+            assertEquals(ClientAccess.Decision.DENIED, ClientAccess.check(tablet));
             assertEquals(2, asked.size());
 
             // One removed: only that device is asked again, and the file no longer has it.
             ClientAccess.forget("203.0.113.9");
-            assertEquals(ClientAccess.Decision.PENDING, ClientAccess.check(tablet, null));
+            assertEquals(ClientAccess.Decision.PENDING, ClientAccess.check(tablet));
             assertEquals(3, asked.size());
             assertEquals(1, Store.open(file).data.settings.fwdproxy.devices.size());
 

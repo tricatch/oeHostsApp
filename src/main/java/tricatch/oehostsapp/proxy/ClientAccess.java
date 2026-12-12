@@ -21,20 +21,37 @@ import java.util.function.Consumer;
 /**
  * Who may use the proxy service. It listens on every network interface, so instead of a binding
  * or a password the user decides per device: a client on this PC (loopback or one of this PC's own
- * addresses) is always let in; any other address is asked about once, on screen, with its IP and
- * User-Agent ({@link #setAsker}). The answer is saved in the data file ({@link #attach}) and holds
- * for that address until it is removed from the list ({@link #forget}, {@link #clear}).
+ * addresses) is always let in; any other address is asked about once, on screen, by its IP
+ * ({@link #setAsker}). The answer is saved in the data file ({@link #attach}) and holds for that
+ * address until it is removed from the list ({@link #forget}, {@link #clear}). The User-Agent is
+ * not used for the question (iOS sends none with CONNECT); once a device is listed, the model or OS
+ * its later requests to the service name ({@link #seen}) is kept with it
+ * as a hint for the list.
+ * Refusing or removing a device also closes the connections it has open ({@link #setRevoker}):
+ * an HTTPS tunnel is checked only by its CONNECT, so it would otherwise keep working.
  * Requests that arrive before the answer, and every request after a refusal, are refused.
  */
 public final class ClientAccess {
 
     public enum Decision { ALLOWED, DENIED, PENDING }
 
-    /** A device asking to connect: its address and the User-Agent of its first request (may be null). */
-    public record Request(String ip, String userAgent) {}
+    /** A device asking to connect. */
+    public record Request(String ip) {}
 
-    /** A decision taken on screen, in the order the devices asked. */
-    public record Entry(String ip, String userAgent, boolean allowed) {}
+    /**
+     * A decision taken on screen, in the order the devices asked, with the model and OS its
+     * requests named so far (either may be null).
+     */
+    public record Entry(String ip, boolean allowed, String model, String os) {
+        public Entry(String ip, boolean allowed) {
+            this(ip, allowed, null, null);
+        }
+
+        /** What to show next to the address: the model, else the OS, else null. */
+        public String device() {
+            return model != null ? model : os;
+        }
+    }
 
     private static final Logger log = LoggerFactory.getLogger(ClientAccess.class);
     private static final Listeners listeners = new Listeners();
@@ -43,6 +60,7 @@ public final class ClientAccess {
     /** Addresses already found to be this PC's own (or not), so the interfaces are not listed per request. */
     private static final Map<InetAddress, Boolean> own = new ConcurrentHashMap<>();
     private static volatile Consumer<Request> asker;
+    private static volatile Consumer<String> revoker;
     /** Where the answers are kept; null (tests, before start) keeps them in memory only. */
     private static volatile Store store;
 
@@ -61,7 +79,7 @@ public final class ClientAccess {
         }
         synchronized (decided) {
             decided.clear();
-            for (Settings.Device d : saved) decided.put(d.ip, new Entry(d.ip, d.userAgent, d.allowed));
+            for (Settings.Device d : saved) decided.put(d.ip, new Entry(d.ip, d.allowed, d.model, d.os));
         }
         listeners.fire();
     }
@@ -69,6 +87,19 @@ public final class ClientAccess {
     /** Who shows the question (the main window); called on the proxy's thread. */
     public static void setAsker(Consumer<Request> a) {
         asker = a;
+    }
+
+    /**
+     * Who closes the open connections of an address that may no longer use the service (the proxy
+     * service); called with the address when a device is refused, removed or the list is cleared.
+     */
+    public static void setRevoker(Consumer<String> r) {
+        revoker = r;
+    }
+
+    private static void revoke(String ip) {
+        Consumer<String> r = revoker;
+        if (r != null) r.accept(ip);
     }
 
     /** Runs {@code r} whenever a decision is taken, removed or the list is cleared. */
@@ -80,7 +111,7 @@ public final class ClientAccess {
      * Whether a request from {@code client} may go on. A first request from an unknown device asks
      * the user (once; later requests wait for that answer) and is refused meanwhile.
      */
-    public static Decision check(InetAddress client, String userAgent) {
+    public static Decision check(InetAddress client) {
         if (client == null || isThisPc(client)) return Decision.ALLOWED;
         String ip = client.getHostAddress();
         synchronized (decided) {
@@ -89,7 +120,7 @@ public final class ClientAccess {
         }
         if (pending.add(ip)) {
             Consumer<Request> a = asker;
-            if (a != null) a.accept(new Request(ip, userAgent));
+            if (a != null) a.accept(new Request(ip));
         }
         return Decision.PENDING;
     }
@@ -97,11 +128,40 @@ public final class ClientAccess {
     /** The user's answer for {@code ip}; saved. */
     public static void decide(Request r, boolean allow) {
         synchronized (decided) {
-            decided.put(r.ip(), new Entry(r.ip(), r.userAgent(), allow));
+            Entry old = decided.get(r.ip());
+            decided.put(r.ip(), old == null ? new Entry(r.ip(), allow) : new Entry(r.ip(), allow, old.model(), old.os()));
         }
         pending.remove(r.ip());
+        if (!allow) revoke(r.ip());
         persist();
         listeners.fire();
+    }
+
+    /**
+     * A request of the listed device {@code ip} with these headers (either may be null): keeps the
+     * model and OS it names, if they are new. Once a model is known nothing more is looked at; an
+     * OS is replaced only by the same one with its version. Unlisted addresses are ignored.
+     */
+    public static void seen(String ip, String userAgent, String chModel) {
+        if (ip == null || (userAgent == null && chModel == null)) return;
+        synchronized (decided) {
+            Entry e = decided.get(ip);
+            if (e == null || e.model() != null) return;
+            DeviceName.Info info = DeviceName.of(userAgent, chModel);
+            String model = info.model();
+            String os = better(e.os(), info.os());
+            if (model == null && java.util.Objects.equals(os, e.os())) return;
+            decided.put(ip, new Entry(ip, e.allowed(), model, os));
+        }
+        persist();
+        listeners.fire();
+    }
+
+    /** {@code now} when {@code before} is unknown, or is the same OS without the version {@code now} has. */
+    private static String better(String before, String now) {
+        if (before == null) return now;
+        if (now != null && now.startsWith(before + " ")) return now;
+        return before;
     }
 
     /** The decisions taken so far, oldest first. */
@@ -117,15 +177,19 @@ public final class ClientAccess {
             decided.remove(ip);
         }
         pending.remove(ip);
+        revoke(ip);
         persist();
         listeners.fire();
     }
 
     /** Forgets every decision: each device is asked again on its next request. */
     public static void clear() {
+        List<String> ips;
         synchronized (decided) {
+            ips = List.copyOf(decided.keySet());
             decided.clear();
         }
+        for (String ip : ips) revoke(ip);
         pending.clear();
         own.clear();
         persist();
@@ -137,7 +201,7 @@ public final class ClientAccess {
         Store s = store;
         if (s == null) return;
         List<Settings.Device> list = new ArrayList<>();
-        for (Entry e : decisions()) list.add(new Settings.Device(e.ip(), e.userAgent(), e.allowed()));
+        for (Entry e : decisions()) list.add(new Settings.Device(e.ip(), e.allowed(), e.model(), e.os()));
         try {
             synchronized (s) {
                 s.data.settings.fwdproxy.devices = list;

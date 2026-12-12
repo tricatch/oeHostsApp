@@ -70,8 +70,9 @@ final class RewriteControls {
         List<String> problems = on ? problems(ctx) : List.of();
         Color color = !on ? Ui.NAV_ICON : problems.isEmpty() ? Ui.BC700 : PROBLEM;
         Color hover = on ? color : Ui.NAV_ICON_HOVER;
-        showIcon(toggle, "replace", color, hover);
-        showIcon(settings, "file-pen-line", color, hover);
+        // On: a pencil with sparkles; off: a struck-out pencil. The settings half is the pencil with a cog.
+        showIcon(toggle, on ? "pencil-sparkles" : "pencil-off", color, hover);
+        showIcon(settings, "pencil-cog", color, hover);
         panel.putClientProperty(Ui.NAV_ON, on);
         String tip = ctx.m(on ? "app.rewrite.toggle.on" : "app.rewrite.toggle.off");
         // Our own messages only (rule names are not shown here), escaped all the same.
