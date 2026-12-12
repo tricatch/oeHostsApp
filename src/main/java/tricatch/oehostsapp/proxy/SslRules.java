@@ -12,9 +12,11 @@ import java.util.regex.Pattern;
  * The SSL proxy's domain list, one entry per line:
  * <ul>
  *   <li>{@code api.example.com}: that name only</li>
- *   <li>{@code *.example.com}: every level below it, not the name itself</li>
+ *   <li>{@code *.example.com}: the name itself and every level below it (sites call both
+ *       {@code example.com} and {@code www.example.com})</li>
  *   <li>{@code *}: every domain</li>
- *   <li>{@code !} before a name or a {@code *.} pattern: left out; this wins wherever the line stands</li>
+ *   <li>{@code !} before a name or a {@code *.} pattern: left out, a {@code *.} pattern with its name
+ *       itself; this wins wherever the line stands</li>
  *   <li>{@code #} at the start of a line: a comment</li>
  * </ul>
  * Only a name that can be a TLS server name ever matches: the reverse proxy learns the domain of a
@@ -130,8 +132,10 @@ public record SslRules(boolean all, Set<String> names, Set<String> below, Set<St
         return s.endsWith(".") ? s.substring(0, s.length() - 1) : s;
     }
 
+    /** Whether {@code host} is one of {@code parents} or below one. */
     private static boolean underAny(String host, Set<String> parents) {
         if (parents.isEmpty()) return false;
+        if (parents.contains(host)) return true;
         for (int dot = host.indexOf('.'); dot >= 0; dot = host.indexOf('.', dot + 1)) {
             if (parents.contains(host.substring(dot + 1))) return true;
         }
