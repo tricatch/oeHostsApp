@@ -216,7 +216,7 @@ public final class MonitorTab extends JPanel {
                 setForeground(r < visible.size() && visible.get(r).tunnel ? TUNNEL_TEXT : Ui.TEXT);
                 if (c == 5 && v instanceof Integer code) setForeground(code >= 500 ? Ui.DANGER : code >= 400 ? new Color(0xb8860b) : Ui.BC700);
                 // A request or response Rewrite changed: marked in front of its path.
-                setIcon(c == 2 && r < visible.size() && visible.get(r).rewritten() ? Ui.icon("replace", 13, Ui.BC700) : null);
+                setIcon(c == 2 && r < visible.size() && visible.get(r).rewritten() ? Ui.icon("pencil-sparkles", 13, Ui.BC700) : null);
                 setHorizontalAlignment(c >= 4 ? RIGHT : LEFT);
                 return this;
             }
@@ -320,7 +320,7 @@ public final class MonitorTab extends JPanel {
     }
 
     private JMenuItem menuItem(String text, boolean enabled, Runnable action) {
-        JMenuItem item = new JMenuItem(text, Ui.icon("replace", 14, enabled ? Ui.BC700 : Ui.NAV_ICON_DISABLED));
+        JMenuItem item = new JMenuItem(text, Ui.icon("pencil-sparkles", 14, enabled ? Ui.BC700 : Ui.NAV_ICON_DISABLED));
         item.putClientProperty("FlatLaf.style", "selectionInsets:0,6,0,6; selectionArc:6;"
                 + " selectionBackground:#dff2b8; selectionForeground:#3a6b10");
         item.setEnabled(enabled);
