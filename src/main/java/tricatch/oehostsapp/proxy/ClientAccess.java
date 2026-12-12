@@ -25,7 +25,7 @@ import java.util.function.Consumer;
  * ({@link #setAsker}). The answer is saved in the data file ({@link #attach}) and holds for that
  * address until it is removed from the list ({@link #forget}, {@link #clear}). The User-Agent is
  * not used for the question (iOS sends none with CONNECT); once a device is listed, the model or OS
- * its later requests name ({@link #seen}, also those decrypted by the SSL proxy) is kept with it
+ * its later requests to the service name ({@link #seen}) is kept with it
  * as a hint for the list.
  * Refusing or removing a device also closes the connections it has open ({@link #setRevoker}):
  * an HTTPS tunnel is checked only by its CONNECT, so it would otherwise keep working.

@@ -341,56 +341,6 @@ class ForwardProxyTest {
     }
 
     @Test
-    void aDecryptedRequestIsTracedToTheDeviceByTheTunnelsLocalEnd() throws Exception {
-        ClientAccess.attach(null);
-        ClientAccess.clear();
-        java.util.List<ClientAccess.Request> asked = new java.util.ArrayList<>();
-        ClientAccess.setAsker(asked::add);
-        try (ServerSocket reverse = new ServerSocket(0, 50, InetAddress.getLoopbackAddress())) {
-            InetAddress phone = InetAddress.getByAddress(new byte[]{(byte) 203, 0, 113, 21});
-            ClientAccess.check(phone);
-            ClientAccess.decide(asked.get(0), true);
-
-            // The service's connection to the reverse proxy, opened for the phone's CONNECT.
-            var group = new io.netty.channel.nio.NioEventLoopGroup(1);
-            try {
-                io.netty.channel.Channel server = new io.netty.bootstrap.Bootstrap().group(group)
-                        .channel(io.netty.channel.socket.nio.NioSocketChannel.class)
-                        .handler(new io.netty.channel.ChannelInboundHandlerAdapter())
-                        .connect(reverse.getLocalSocketAddress()).sync().channel();
-                ForwardProxy.dialed(server, phone);
-                // Listeners run in order: once this one has, the service's own has too.
-                java.util.concurrent.CountDownLatch forgotten = new java.util.concurrent.CountDownLatch(1);
-                server.closeFuture().addListener(f -> forgotten.countDown());
-                InetSocketAddress local = (InetSocketAddress) server.localAddress();
-                String iphone = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15";
-
-                // Another connection's request is not the phone's.
-                ForwardProxy.decrypted(new InetSocketAddress(local.getAddress(), local.getPort() == 65535 ? 1 : local.getPort() + 1),
-                        h -> h.equals("User-Agent") ? iphone : null);
-                assertNull(ClientAccess.decisions().get(0).device());
-
-                ForwardProxy.decrypted(local, h -> h.equals("User-Agent") ? iphone : null);
-                assertEquals("iOS 18.1", ClientAccess.decisions().get(0).device());
-
-                // Closed: its port no longer names the phone.
-                server.close().sync();
-                assertTrue(forgotten.await(5, java.util.concurrent.TimeUnit.SECONDS));
-                ClientAccess.clear();
-                ClientAccess.check(phone);
-                ClientAccess.decide(asked.get(1), true);
-                ForwardProxy.decrypted(local, h -> h.equals("User-Agent") ? iphone : null);
-                assertNull(ClientAccess.decisions().get(0).device());
-            } finally {
-                group.shutdownGracefully().sync();
-            }
-        } finally {
-            ClientAccess.setAsker(null);
-            ClientAccess.clear();
-        }
-    }
-
-    @Test
     void savesTheAnswersAndRemovesThemOneByOneOrAll() throws Exception {
         Path file = dir.resolve("data.json");
         java.util.List<ClientAccess.Request> asked = new java.util.ArrayList<>();
