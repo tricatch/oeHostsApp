@@ -601,6 +601,9 @@ public final class MonitorTab extends JPanel {
         });
         if (changed.isEmpty()) return;
 
+        // Follows the new rows while the list is scrolled to its end, with a row selected or not;
+        // scrolled up (to read an older row), it stays where it is.
+        boolean follow = atEnd();
         int firstNew = visible.size();
         for (Row r : added) if (shows(r)) visible.add(r);
         if (visible.size() > firstNew) model.fireTableRowsInserted(firstNew, visible.size() - 1);
@@ -609,12 +612,16 @@ public final class MonitorTab extends JPanel {
         // Repaints what is on screen, whatever the size of the batch.
         if (!visible.isEmpty()) model.fireTableRowsUpdated(0, visible.size() - 1);
         showCard();
+        if (follow && !added.isEmpty() && !visible.isEmpty()) table.scrollRectToVisible(table.getCellRect(visible.size() - 1, 0, true));
         int selected = table.getSelectedRow();
-        if (selected < 0) {
-            if (!added.isEmpty() && !visible.isEmpty()) table.scrollRectToVisible(table.getCellRect(visible.size() - 1, 0, true));
-        } else if (selected < visible.size() && changed.contains(visible.get(selected))) {
-            populate(selected);
-        }
+        if (selected >= 0 && selected < visible.size() && changed.contains(visible.get(selected))) populate(selected);
+    }
+
+    /** Whether the table's last row is in view (or every row fits). */
+    private boolean atEnd() {
+        if (!(table.getParent() instanceof JViewport vp)) return true;
+        Rectangle view = vp.getViewRect();
+        return view.y + view.height >= table.getHeight() - table.getRowHeight();
     }
 
     private void repaintLive() {
