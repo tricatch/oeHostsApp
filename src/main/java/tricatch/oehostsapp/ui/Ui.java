@@ -322,7 +322,7 @@ public final class Ui {
     static final String NAV_ON = "oe.nav.on";
 
     /**
-     * Icon button for the middle of the green navbar (Network start/stop capture, clear, SSL proxy): a
+     * Icon button for the middle of the green navbar: a
      * rounded square frame so it reads against BC300.
      */
     public static JButton navIconButton(String icon, String tooltip, Runnable action) {

@@ -165,6 +165,8 @@ public final class MonitorTab extends JPanel {
     private int contentRows, tunnelRows;
 
     private JButton recordBtn;
+    /** {@code [capture | clear]}: white while capturing, like the SSL proxy's pair while it is on. */
+    private JPanel capturePair;
     private JButton filterBtn;
     private boolean recording = true;
     private Runnable gotoCa = () -> {};
@@ -415,17 +417,21 @@ public final class MonitorTab extends JPanel {
         ((CardLayout) panelCards.getLayout()).show(panelCards, TABS[index]);
     }
 
-    /** Navbar actions of the Network tab: start/stop capture, clear, the filter, and the SSL proxy's switch and settings. */
+    /** Navbar actions of the Network tab: start/stop capture, clear, and the SSL proxy's and Rewrite's switch and settings. */
     public JComponent navActions() {
         JPanel p = new JPanel(new FlowLayout(FlowLayout.CENTER, Ui.px(6), 0));
         p.setOpaque(false);
-        recordBtn = Ui.navIconButton("circle-stop", ctx.m("app.monitor.stop"), this::toggleRecording);
+        recordBtn = Ui.navPairButton(null, this::toggleRecording);
+        JButton clearBtn = Ui.navPairButton(ctx.m("tooltip.clear"), this::clear);
+        clearBtn.setIcon(Ui.icon("brush-cleaning", 15, Ui.NAV_ICON));
+        clearBtn.setRolloverIcon(Ui.icon("brush-cleaning", 15, Ui.NAV_ICON_HOVER));
+        capturePair = Ui.navPair(recordBtn, clearBtn);
         showRecording(recordBtn);
-        p.add(recordBtn);
-        p.add(Ui.navIconButton("brush-cleaning", ctx.m("tooltip.clear"), this::clear));
+        p.add(capturePair);
+        // The "with content only" filter is hidden for now (the owner's decision: its meaning is
+        // unclear); built but not added, so every row shows.
         filterBtn = Ui.navIconButton("list-filter", null, this::toggleFilter);
         showFilter();
-        p.add(filterBtn);
         p.add(Box.createHorizontalStrut(Ui.px(8))); // sets the SSL proxy's group apart
         p.add(ssl.panel);
         p.add(rewrite.panel);
@@ -438,6 +444,8 @@ public final class MonitorTab extends JPanel {
         b.setRolloverIcon(Ui.icon(icon, 15, recording ? Ui.DANGER : Ui.NAV_ICON_HOVER));
         b.setDisabledIcon(Ui.icon(icon, 15, Ui.NAV_ICON_DISABLED));
         b.setToolTipText(ctx.m(recording ? "app.monitor.stop" : "app.monitor.start"));
+        capturePair.putClientProperty(Ui.NAV_ON, recording);
+        capturePair.repaint();
     }
 
     private void startCapture() {
