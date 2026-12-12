@@ -4,7 +4,10 @@ import javax.swing.*;
 import javax.swing.border.EmptyBorder;
 import java.awt.*;
 
-/** {@code .oe-toast}: a white box with a green border at the top center, gone after 2.5 s; at least {@link #MIN_WIDTH} wide. */
+/**
+ * {@code .oe-toast}: a white box with a green border at the top center, just below the navbar so it
+ * never covers the navbar's buttons; gone after 2.5 s; at least {@link #MIN_WIDTH} wide.
+ */
 final class Toast {
 
     private static final int MIN_WIDTH = 280;
@@ -44,7 +47,7 @@ final class Toast {
         Dimension d = l.getPreferredSize();
         // Short messages ("Exported.") would make a stubby box: keep a minimum width.
         d.width = Math.max(d.width + Ui.px(6), Ui.px(MIN_WIDTH));
-        l.setBounds((layers.getWidth() - d.width) / 2, Ui.px(24), d.width, d.height);
+        l.setBounds((layers.getWidth() - d.width) / 2, belowNavbar(frame) + Ui.px(16), d.width, d.height);
         layers.repaint();
         current = l;
         Timer t = new Timer(2500, e -> {
@@ -54,5 +57,12 @@ final class Toast {
         });
         t.setRepeats(false);
         t.start();
+    }
+
+    /** The bottom of the window's navbar (the content pane's north part), or 0 without one. */
+    private static int belowNavbar(JFrame frame) {
+        if (!(frame.getContentPane() instanceof JComponent root) || !(root.getLayout() instanceof BorderLayout b)) return 0;
+        Component north = b.getLayoutComponent(BorderLayout.NORTH);
+        return north == null ? 0 : SwingUtilities.convertPoint(root, 0, north.getY() + north.getHeight(), frame.getLayeredPane()).y;
     }
 }
