@@ -100,6 +100,20 @@ final class TrayPanel {
         if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.APP_EVENT_REOPENED)) {
             Desktop.getDesktop().addAppEventListener((java.awt.desktop.AppReopenedListener) e -> MainWindow.bringToFront());
         }
+        // macOS: a click outside the panel (another app, the desktop) sends the app to the background;
+        // the panel closes then, as menu bar panels do. See show(): it makes the app active first.
+        if (Ui.MAC && Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.APP_EVENT_FOREGROUND)) {
+            Desktop.getDesktop().addAppEventListener(new java.awt.desktop.AppForegroundListener() {
+                @Override
+                public void appRaisedToForeground(java.awt.desktop.AppForegroundEvent e) {
+                }
+
+                @Override
+                public void appMovedToBackground(java.awt.desktop.AppForegroundEvent e) {
+                    SwingUtilities.invokeLater(TrayPanel::hide);
+                }
+            });
+        }
     }
 
     /**
@@ -241,6 +255,12 @@ final class TrayPanel {
         });
         panel = d;
         place(d, at);
+        // macOS: a click on a menu bar icon leaves the app inactive, so the panel would never have the
+        // focus and never lose it: nothing would close it. Make the app active (its other windows stay
+        // where they are), then the focus and the app's move to the background both close the panel.
+        if (Ui.MAC && Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.APP_REQUEST_FOREGROUND)) {
+            Desktop.getDesktop().requestForeground(false);
+        }
         d.setVisible(true);
         d.toFront();
         d.requestFocus();
