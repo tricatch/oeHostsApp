@@ -79,7 +79,7 @@ class McpRewriteToolsTest {
         JsonNode list = protocol.handle(JSON.readTree("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}"));
         List<String> names = new java.util.ArrayList<>();
         list.path("result").path("tools").forEach(t -> names.add(t.path("name").asText()));
-        assertTrue(names.containsAll(List.of("get_rewrite", "set_rewrite", "add_rewrite_rule", "set_rewrite_rule_enabled", "draft_rewrite_rule")), names.toString());
+        assertTrue(names.containsAll(List.of("get_rewrite", "set_rewrite", "add_rewrite_rule", "set_rewrite_rule_enabled", "delete_rewrite_rule", "draft_rewrite_rule")), names.toString());
         list.path("result").path("tools").forEach(t -> {
             if (t.path("name").asText().equals("set_rewrite")) assertTrue(t.path("description").asText().contains("mock: true"));
         });
@@ -199,5 +199,74 @@ class McpRewriteToolsTest {
         assertEquals(1, ok("draft_rewrite_rule", Map.of("id", "r1")).path("problems").size(), "the commented draft changes nothing yet");
         assertTrue(error("draft_rewrite_rule", Map.of("id", "f3")).contains("reverse proxy"));
         assertTrue(error("draft_rewrite_rule", Map.of("id", "nope")).contains("list_traffic"));
+    }
+
+    @Test
+    void aRuleIsDeleted_andTheOthersStayAsWritten() throws Exception {
+        ok("set_rewrite", Map.of("rules", RULES, "enabled", true));
+        JsonNode r = ok("delete_rewrite_rule", Map.of("index", 0));
+        assertEquals(1, r.path("list").size());
+        assertEquals("no csp", r.path("list").get(0).path("name").asText());
+        assertEquals(RULES.substring(RULES.indexOf("- name: no csp")), store.data.settings.rewrite.rules);
+        assertEquals(1, ReverseProxyServer.getRewriteRules().rules().size(), "in force at once");
+
+        assertTrue(error("delete_rewrite_rule", Map.of("index", 3)).contains("index 3"));
+        r = ok("delete_rewrite_rule", Map.of("index", 0));
+        assertEquals(0, r.path("list").size());
+        assertEquals("", store.data.settings.rewrite.rules);
+
+        ok("set_rewrite", Map.of("rules", "[ { match: { host: a.test }, response: { status: 201 } } ]\n"));
+        assertTrue(error("delete_rewrite_rule", Map.of("index", 0)).contains("flow-style"));
+    }
+
+    @Test
+    void draftsFromTheRequestBody_andMocksTheWholeResponse() throws Exception {
+        store.data.settings.mcp.traffic = true;
+        long t = 1_700_000_000_000L;
+        Traffic.Entry login = new Traffic.Entry("p1", true, false, false, t, t + 2, t + 3,
+                "POST", "api.example.test:443", "/v1/login?x=1", "https://api.example.test/v1/login?x=1", null, 401, null,
+                List.of("POST /v1/login?x=1 HTTP/1.1", "Host: api.example.test", "Content-Type: application/json"),
+                List.of("HTTP/1.1 401 Unauthorized", "Content-Type: application/json; charset=utf-8", "Set-Cookie: SID=secret-sid"),
+                "{\"id\":\"kim\",\"password\":\"pw-secret\"}".getBytes(StandardCharsets.UTF_8),
+                "{\"error\":\"login required\"}".getBytes(StandardCharsets.UTF_8),
+                false, false, false, 0, 0, List.of());
+        Traffic.Entry deleted = new Traffic.Entry("p2", true, false, false, t, t + 2, t + 3,
+                "DELETE", "api.example.test", "/v1/users/2", "https://api.example.test/v1/users/2", null, 204, null,
+                List.of("DELETE /v1/users/2 HTTP/1.1"), List.of("HTTP/1.1 204 No Content"), null, null,
+                false, false, false, 0, 0, List.of());
+        Traffic.Entry image = new Traffic.Entry("p3", true, false, false, t, t + 2, t + 3,
+                "GET", "api.example.test", "/logo.png", "https://api.example.test/logo.png", null, 200, null,
+                List.of("GET /logo.png HTTP/1.1"), List.of("HTTP/1.1 200 OK", "Content-Type: image/png"), null,
+                new byte[]{(byte) 0x89, 'P', 'N', 'G', 0, 1, 2, (byte) 0xff}, false, false, false, 0, 0, List.of());
+        source = () -> new Traffic.Snapshot(true, List.of(login, deleted, image));
+        Traffic.setSource(source);
+
+        JsonNode draft = ok("draft_rewrite_rule", Map.of("id", "p1", "requestBody", true));
+        String rule = draft.path("rule").asText();
+        assertEquals(0, draft.path("problems").size(), draft.toString());
+        assertTrue(rule.contains("name: 'POST api.example.test/v1/login'"), rule);
+        assertTrue(rule.contains("path: '/v1/login'"), rule);
+        assertTrue(rule.contains("request:"), rule);
+        assertTrue(rule.contains("kim"), rule);
+        assertFalse(rule.contains("pw-secret"), "the request body passes the redactor: " + rule);
+
+        draft = ok("draft_rewrite_rule", Map.of("id", "p1", "mock", true));
+        rule = draft.path("rule").asText();
+        assertEquals(0, draft.path("problems").size(), draft.toString());
+        assertTrue(rule.contains("mock: true"), rule);
+        assertTrue(rule.contains("status: 401"), rule);
+        assertTrue(rule.contains("Content-Type: application/json; charset=utf-8"), rule);
+        assertTrue(rule.contains("login required"), rule);
+        assertFalse(rule.contains("secret-sid"), "only Content-Type is taken: " + rule);
+
+        // A response without a body mocks with its status alone.
+        draft = ok("draft_rewrite_rule", Map.of("id", "p2", "mock", true));
+        assertEquals(0, draft.path("problems").size(), draft.toString());
+        assertTrue(draft.path("rule").asText().contains("status: 204"), draft.toString());
+        assertFalse(draft.path("rule").asText().contains("body:"), draft.toString());
+
+        assertTrue(error("draft_rewrite_rule", Map.of("id", "p2", "requestBody", true)).contains("no body"));
+        assertTrue(error("draft_rewrite_rule", Map.of("id", "p3", "mock", true)).contains("not text"));
+        assertTrue(error("draft_rewrite_rule", Map.of("id", "p1", "mock", true, "requestBody", true)).contains("at most one"));
     }
 }

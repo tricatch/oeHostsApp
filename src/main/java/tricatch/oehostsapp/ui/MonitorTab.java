@@ -26,6 +26,7 @@ import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import tricatch.oehostsapp.proxy.NewRewriteRule.Action;
 import java.util.Map;
 import java.util.Queue;
 import java.util.Set;
@@ -164,7 +165,7 @@ public final class MonitorTab extends JPanel {
     private long clearedAt;
     private int contentRows, tunnelRows;
 
-    private JButton recordBtn;
+    private JButton recordBtn, clearBtn;
     /** {@code [capture | clear]}: white while capturing, like the SSL proxy's pair while it is on. */
     private JPanel capturePair;
     private JButton filterBtn;
@@ -273,7 +274,7 @@ public final class MonitorTab extends JPanel {
     }
 
     void showRewriteSettings() {
-        rewrite.open(null);
+        rewrite.open();
     }
 
     private JComponent emptyPanel() {
@@ -306,17 +307,34 @@ public final class MonitorTab extends JPanel {
         } else {
             menu = new JPopupMenu();
             String draftable = "-".equals(x.method) || "-".equals(x.host) ? null : x.method;
-            menu.add(menuItem(ctx.m("app.rewrite.menu.new"), draftable != null,
-                    () -> rewrite.open(Rewrite.draft(x.method, x.host, x.path, null))));
-            String body = responseText(x);
-            menu.add(menuItem(ctx.m("app.rewrite.menu.body"), draftable != null && body != null,
-                    () -> rewrite.open(Rewrite.draft(x.method, x.host, x.path, body))));
+            boolean ok = draftable != null;
+            menu.add(menuItem(ctx.m("app.rewrite.menu.new"), ok,
+                    () -> newRule(new RewriteWizard.Prefill(x.method, x.host, x.path), Action.RESPONSE_BODY)));
+            Draft req = draft(x.reqBody, x.reqShown(), x.reqTooLarge, x.bodiesDropped);
+            menu.add(bodyItem("app.rewrite.menu.reqBody", ok, req.text == null ? req.why : null,
+                    () -> newRule(new RewriteWizard.Prefill(x.method, x.host, x.path, null, req.text, null, null), Action.REQUEST_BODY)));
+            Draft res = draft(x.resBody, x.resShown(), x.resTooLarge, x.bodiesDropped);
+            menu.add(bodyItem("app.rewrite.menu.body", ok, res.text == null ? res.why : null,
+                    () -> newRule(new RewriteWizard.Prefill(x.method, x.host, x.path, res.text, null, null, null), Action.RESPONSE_BODY)));
+            // A Mock of the whole response: its status, its type and its body (none is fine; one that
+            // cannot be shown as text is not, the Mock would answer without it).
+            String mockWhy = x.code == null ? "app.rewrite.menu.why.noResponse"
+                    : res.text == null && !"app.rewrite.menu.why.none".equals(res.why) ? res.why : null;
+            String type = ProxyMonitor.header(x.resShown(), "Content-Type");
+            menu.add(bodyItem("app.rewrite.menu.mock", ok, mockWhy,
+                    () -> newRule(new RewriteWizard.Prefill(x.method, x.host, x.path, res.text, null, x.code, type), Action.MOCK)));
             if (x.rewritten()) {
                 menu.addSeparator();
-                menu.add(menuItem(ctx.m("app.rewrite.menu.edit"), true, () -> rewrite.open(null)));
+                menu.add(menuItem(ctx.m("app.rewrite.menu.edit"), true, rewrite::open));
             }
         }
         menu.show(table, e.getX(), e.getY());
+    }
+
+    /** Starts a rule from a request in {@link RewriteWizard} and adds it to the rules at once. */
+    private void newRule(RewriteWizard.Prefill prefill, Action first) {
+        String rule = RewriteWizard.show(ctx, prefill, first);
+        if (rule != null) rewrite.add(rule);
     }
 
     private JMenuItem menuItem(String text, boolean enabled, Runnable action) {
@@ -328,10 +346,23 @@ public final class MonitorTab extends JPanel {
         return item;
     }
 
-    /** The row's response body as text for a new rule, or null when there is none, it is not text or too large. */
-    private static String responseText(Row x) {
-        if (x.resBody == null || x.resBody.length == 0 || x.resBody.length > Rewrite.MAX_DRAFT_BODY) return null;
-        return ProxyMonitor.bodyText(x.resBody, x.resShown());
+    /** A captured body as text for a new rule, or (text null) the message key of why it cannot be. */
+    private record Draft(String text, String why) {}
+
+    private static Draft draft(byte[] body, List<String> headers, boolean tooLarge, boolean dropped) {
+        if (tooLarge) return new Draft(null, "app.rewrite.menu.why.tooLarge");
+        if (body == null || body.length == 0) {
+            return new Draft(null, dropped ? "app.rewrite.menu.why.dropped" : "app.rewrite.menu.why.none");
+        }
+        if (body.length > Rewrite.MAX_DRAFT_BODY) return new Draft(null, "app.rewrite.menu.why.tooLarge");
+        String text = ProxyMonitor.bodyText(body, headers);
+        return text == null ? new Draft(null, "app.rewrite.menu.why.notText") : new Draft(text, null);
+    }
+
+    /** A menu item that needs a body: disabled with the reason after its text when {@code why} is set. */
+    private JMenuItem bodyItem(String key, boolean ok, String why, Runnable action) {
+        String text = ok && why != null ? ctx.m("app.rewrite.menu.disabled", ctx.m(key), ctx.m(why)) : ctx.m(key);
+        return menuItem(text, ok && why == null, action);
     }
 
     private JComponent buildDetail() {
@@ -422,9 +453,7 @@ public final class MonitorTab extends JPanel {
         JPanel p = new JPanel(new FlowLayout(FlowLayout.CENTER, Ui.px(6), 0));
         p.setOpaque(false);
         recordBtn = Ui.navPairButton(null, this::toggleRecording);
-        JButton clearBtn = Ui.navPairButton(ctx.m("tooltip.clear"), this::clear);
-        clearBtn.setIcon(Ui.icon("brush-cleaning", 15, Ui.NAV_ICON));
-        clearBtn.setRolloverIcon(Ui.icon("brush-cleaning", 15, Ui.NAV_ICON_HOVER));
+        clearBtn = Ui.navPairButton(ctx.m("tooltip.clear"), this::clear);
         capturePair = Ui.navPair(recordBtn, clearBtn);
         showRecording(recordBtn);
         p.add(capturePair);
@@ -440,9 +469,14 @@ public final class MonitorTab extends JPanel {
 
     private void showRecording(JButton b) {
         String icon = recording ? "circle-stop" : "circle-play";
-        b.setIcon(Ui.icon(icon, 15, recording ? Ui.DANGER : Ui.NAV_ICON));
-        b.setRolloverIcon(Ui.icon(icon, 15, recording ? Ui.DANGER : Ui.NAV_ICON_HOVER));
+        // Like the SSL proxy's and Rewrite's groups: both halves brand green while on.
+        Color color = recording ? Ui.BC700 : Ui.NAV_ICON;
+        Color hover = recording ? Ui.BC700 : Ui.NAV_ICON_HOVER;
+        b.setIcon(Ui.icon(icon, 15, color));
+        b.setRolloverIcon(Ui.icon(icon, 15, hover));
         b.setDisabledIcon(Ui.icon(icon, 15, Ui.NAV_ICON_DISABLED));
+        clearBtn.setIcon(Ui.icon("brush-cleaning", 15, color));
+        clearBtn.setRolloverIcon(Ui.icon("brush-cleaning", 15, hover));
         b.setToolTipText(ctx.m(recording ? "app.monitor.stop" : "app.monitor.start"));
         capturePair.putClientProperty(Ui.NAV_ON, recording);
         capturePair.repaint();

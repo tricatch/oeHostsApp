@@ -4,6 +4,7 @@ import tricatch.oehostsapp.Messages;
 import tricatch.oehostsapp.hosts.HostsRules;
 import tricatch.oehostsapp.proxy.DevDns;
 import tricatch.oehostsapp.proxy.ForwardProxy;
+import tricatch.oehostsapp.proxy.NewRewriteRule;
 import tricatch.oehostsapp.proxy.ProxyMonitor;
 import tricatch.oehostsapp.proxy.ProxyRuntime;
 import tricatch.oehostsapp.proxy.SslProxy;
@@ -144,12 +145,16 @@ final class McpTools {
                 schema(), a -> rewrite());
         add("draft_rewrite_rule", "Draft a Rewrite rule from captured traffic",
                 "Returns a new Rewrite rule (YAML, not stored) matching the host, path and method of one request from "
-                        + "list_traffic of the reverse proxy, as the Network tab's right-click menu makes it. With "
-                        + "responseBody true it sets the captured response body (secrets replaced by hmac tags) as the "
-                        + "body; otherwise its changes are left commented out. Store it with add_rewrite_rule after editing. "
-                        + UNTRUSTED,
+                        + "list_traffic of the reverse proxy, as the Network tab's right-click menu makes it. At most one of: "
+                        + "responseBody true sets the captured response body as the new response body; requestBody true sets "
+                        + "the captured request body as the new request body; mock true answers without the server, with the "
+                        + "captured response's status, Content-Type and body. Captured bodies have their secrets replaced by "
+                        + "hmac tags. With none of them the rule's changes are left commented out. Store it with "
+                        + "add_rewrite_rule after editing. " + UNTRUSTED,
                 new Schema().text("id", "The id from list_traffic.", true)
-                        .bool("responseBody", "Use the captured response body (default false).", false).build(),
+                        .bool("responseBody", "Use the captured response body (default false).", false)
+                        .bool("requestBody", "Use the captured request body (default false).", false)
+                        .bool("mock", "Mock the whole captured response (default false).", false).build(),
                 this::draftRewriteRule);
         addWriteTools();
     }
@@ -281,9 +286,34 @@ final class McpTools {
         return rewrite();
     }
 
+    private JsonNode deleteRewriteRule(JsonNode a) {
+        int index = optionalInt(a, "index", -1);
+        change(List.of(AppControl.Area.SETTINGS), () -> {
+            String now = store.data.settings.rewrite.rules;
+            int count = tricatch.oehostsapp.proxy.Rewrite.parseOrNone(now).rules().size();
+            if (index < 0 || index >= count) {
+                throw new ToolError("No rule with index " + index + "; get_rewrite lists them." + NOT_STORED);
+            }
+            String next = tricatch.oehostsapp.proxy.Rewrite.withoutRule(now, index);
+            if (next == null) {
+                throw new ToolError("The rules have problems or are one flow-style list ([ ... ]); change them with set_rewrite." + NOT_STORED);
+            }
+            store.data.settings.rewrite.rules = next;
+            store.save();
+            return null;
+        });
+        tricatch.oehostsapp.proxy.Rewrite.apply(store);
+        return rewrite();
+    }
+
     private JsonNode draftRewriteRule(JsonNode a) {
         String id = requiredText(a, "id");
         boolean withBody = optionalBooleanOrNull(a, "responseBody") == Boolean.TRUE;
+        boolean withRequestBody = optionalBooleanOrNull(a, "requestBody") == Boolean.TRUE;
+        boolean mock = optionalBooleanOrNull(a, "mock") == Boolean.TRUE;
+        if ((withBody ? 1 : 0) + (withRequestBody ? 1 : 0) + (mock ? 1 : 0) > 1) {
+            throw new ToolError("Give at most one of responseBody, requestBody and mock.");
+        }
         Traffic.Entry e = null;
         for (Traffic.Entry x : trafficSnapshot().entries()) if (x.id().equals(id)) e = x;
         if (e == null) throw new ToolError("No captured request with id " + id + " (it may have been cleared or dropped); call list_traffic.");
@@ -301,13 +331,50 @@ final class McpTools {
                 throw new ToolError("The response body is larger than " + tricatch.oehostsapp.proxy.Rewrite.MAX_DRAFT_BODY / 1024 + " KB.");
             }
         }
-        String draft = tricatch.oehostsapp.proxy.Rewrite.draft(e.method(), e.host(), e.path(), body);
+        String draft;
+        if (withRequestBody) {
+            String text = draftBody(e.requestBody(), e.requestHeaders(), e.requestBodyTooLarge(), "request");
+            if (text == null) throw new ToolError("The captured request has no body.");
+            draft = newRule(e, NewRewriteRule.Action.REQUEST_BODY, List.of(), null, NewRewriteRule.Body.text(text));
+        } else if (mock) {
+            if (e.status() == null) throw new ToolError("That request has no response yet.");
+            String text = draftBody(e.responseBody(), e.responseHeaders(), e.responseBodyTooLarge(), "response");
+            String type = ProxyMonitor.header(e.responseHeaders(), "Content-Type");
+            List<NewRewriteRule.Header> hs = type == null ? List.of() : List.of(new NewRewriteRule.Header("Content-Type", type));
+            draft = newRule(e, NewRewriteRule.Action.MOCK, hs, String.valueOf(e.status()),
+                    text == null ? null : NewRewriteRule.Body.text(text));
+        } else {
+            draft = tricatch.oehostsapp.proxy.Rewrite.draft(e.method(), e.host(), e.path(), body);
+        }
         ObjectNode out = JSON.objectNode();
         out.put("rule", draft);
         ArrayNode probs = out.putArray("problems");
         for (String p : rewriteProblems(tricatch.oe.proxy.rewrite.RewriteRules.problems(draft))) probs.add(p);
         out.put("note", "Not stored. Edit it (a rule that changes nothing yet is reported as a problem), then add it with add_rewrite_rule.");
         out.put("untrusted", UNTRUSTED);
+        return out;
+    }
+
+    /** A rule as the Rewrite wizard makes it, for {@code e}'s host, path (without the query) and method. */
+    private static String newRule(Traffic.Entry e, NewRewriteRule.Action action, List<NewRewriteRule.Header> headers,
+                                  String status, NewRewriteRule.Body body) {
+        NewRewriteRule r = new NewRewriteRule(null, e.host(), e.path(), false, e.method(), action, null, headers, status, body);
+        return new NewRewriteRule(r.defaultName(), e.host(), e.path(), false, e.method(), action, null, headers, status, body).yaml();
+    }
+
+    /**
+     * A captured body as text for a draft, its secrets replaced by hmac tags; null when there is none.
+     * Refused when it was not kept whole, is not text or is too large.
+     */
+    private String draftBody(byte[] bytes, List<String> headers, boolean tooLarge, String which) {
+        if (tooLarge) throw new ToolError("The captured " + which + " body was too large to keep.");
+        if (bytes == null || bytes.length == 0) return null;
+        String text = ProxyMonitor.bodyText(bytes, headers);
+        if (text == null) throw new ToolError("The captured " + which + " body is not text.");
+        String out = redactor.body(text, ProxyMonitor.header(headers, "Content-Type"));
+        if (out.length() > tricatch.oehostsapp.proxy.Rewrite.MAX_DRAFT_BODY) {
+            throw new ToolError("The " + which + " body is larger than " + tricatch.oehostsapp.proxy.Rewrite.MAX_DRAFT_BODY / 1024 + " KB.");
+        }
         return out;
     }
 
@@ -527,6 +594,11 @@ final class McpTools {
                 new Schema().integer("index", "The rule's index from get_rewrite (0 = the first).", true)
                         .bool("enabled", "true to turn it on, false to turn it off.", true).build(),
                 this::setRewriteRuleEnabled);
+        add("delete_rewrite_rule", "Delete a Rewrite rule",
+                "Removes one rule (its index from get_rewrite) from the Rewrite rules, leaving the others as written. "
+                        + "Not possible while the rules have problems or are one flow-style list: use set_rewrite.",
+                new Schema().integer("index", "The rule's index from get_rewrite (0 = the first).", true).build(),
+                this::deleteRewriteRule);
         add("set_capture", "Start or stop the Network capture",
                 "Starts or stops recording in the Network tab (both proxies).",
                 new Schema().bool("capturing", "true to record, false to stop.", true).build(), this::setCapture);

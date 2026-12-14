@@ -1125,8 +1125,9 @@ public final class HostsTab extends JPanel {
     /**
      * Starts Chrome with the panel's flags ({@link ChromeLauncher}); a Chrome already running on the
      * same profile is closed first once the user agrees. The process work runs off the UI thread.
+     * Also the tray panel's launch button.
      */
-    private void launch() {
+    void launch() {
         items.flush();
         ChromeArgs.Options o = options(WIN);
         List<String> words = ChromeLauncher.words(ChromeArgs.parts(o), o.urlEnabled ? o.url : null);
@@ -1169,7 +1170,7 @@ public final class HostsTab extends JPanel {
      * When it is running, it is restarted once the user agrees; the launcher's Chrome (another
      * {@code --user-data-dir}) is never touched.
      */
-    private void launchDefault() {
+    void launchDefault() {
         runLaunchDefault(false);
     }
 
@@ -1262,5 +1263,32 @@ public final class HostsTab extends JPanel {
     /** Saves a pending edit (window closing). */
     public void flush() {
         items.flush();
+    }
+
+    // ── Tray panel ──────────────────────────────────────────────
+
+    /**
+     * The launcher controls the tray panel ({@link TrayPanel}) mirrors. It flips these switches
+     * ({@link Switch#click}) and types into these fields, so storing, the switches that exclude each
+     * other and the development DNS restart stay in this class alone.
+     */
+    record Controls(Switch url, JTextField urlField, Switch incognito, Switch devTools,
+                    Switch ua, JTextField uaField, Switch hrr, Switch proxy,
+                    Switch network, Switch devDns, JTextField devDnsField) {}
+
+    Controls controls() {
+        return new Controls(swUrl, urlField, swIncognito, swDevTools, swUa, uaField, swHrr, swProxy,
+                swNetwork, swDevDns, devDnsField);
+    }
+
+    /** The preset arrow of the URL or User-Agent field, for the tray panel's copy of that field. */
+    JButton presetArrowFor(JTextField field, boolean ua) {
+        return presetArrow(field, ua);
+    }
+
+    /** Turns a profile on or off as its switch in the list does; returns its new state. */
+    boolean toggleProfile(String id) {
+        Store.Item it = ctx.read(() -> ctx.rawStore().find(Store.Kind.HOSTS, id));
+        return it != null && items.toggle(it);
     }
 }

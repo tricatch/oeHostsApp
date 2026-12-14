@@ -17,12 +17,11 @@ import java.util.function.Consumer;
  * apply (the stored text has problems, or a switched-on rule's domain does not pass oe-proxy).
  *
  * <p>Every settings change puts the stored rules in force again ({@link Rewrite#apply}), so the
- * switch, the dialog's Apply and a backup restore all take effect the same way.
+ * switch, every change in the dialog and a backup restore all take effect the same way.
  */
 final class RewriteControls {
 
     /** Amber: the Network table's color for 4xx, as the SSL proxy's warning. */
-    private static final Color PROBLEM = new Color(0xb8860b);
 
     private final AppContext ctx;
     private final Consumer<String> addSslDomain;
@@ -35,7 +34,7 @@ final class RewriteControls {
         this.ctx = ctx;
         this.addSslDomain = addSslDomain;
         toggle = Ui.navPairButton(null, this::toggle);
-        settings = Ui.navPairButton(ctx.m("app.rewrite.settings"), () -> open(null));
+        settings = Ui.navPairButton(ctx.m("app.rewrite.settings"), this::open);
         panel = Ui.navPair(toggle, settings);
         ctx.onSettingsChanged(() -> {
             Rewrite.apply(ctx.rawStore());
@@ -44,10 +43,16 @@ final class RewriteControls {
         refresh();
     }
 
-    /** Opens the rules, with {@code rule} (a new rule's text) appended to them when it is not null. */
-    void open(String rule) {
-        RewriteDialog.show(ctx, rule, addSslDomain);
+    /** Opens the rules. */
+    void open() {
+        RewriteDialog.show(ctx, addSslDomain);
         refresh();
+    }
+
+    /** Adds a rule made from a request ({@link RewriteWizard}) to the stored rules and puts it in force. */
+    void add(String rule) {
+        String why = RewriteDialog.save(ctx, Rewrite.withRule(ctx.settings(st -> st.rewrite.rules), rule));
+        ctx.toast(why != null ? why : RewriteDialog.addedMessage(ctx));
     }
 
     private void toggle() {
@@ -57,7 +62,7 @@ final class RewriteControls {
         if (!on) {
             ctx.toast(ctx.m("app.rewrite.turned.off"));
         } else if (Rewrite.parseOrNone(ctx.settings(st -> st.rewrite.rules)).isEmpty()) {
-            open(null); // switched on with nothing to apply: ask for the rules
+            open(); // switched on with nothing to apply: ask for the rules
         } else {
             List<String> problems = problems(ctx);
             ctx.toast(problems.isEmpty() ? ctx.m("app.rewrite.turned.on") : problems.get(0));
@@ -68,7 +73,8 @@ final class RewriteControls {
     void refresh() {
         boolean on = ctx.settings(st -> st.rewrite.enabled);
         List<String> problems = on ? problems(ctx) : List.of();
-        Color color = !on ? Ui.NAV_ICON : problems.isEmpty() ? Ui.BC700 : PROBLEM;
+        // Green whenever on, like every switch of the Network tab; problems are in the tooltip.
+        Color color = on ? Ui.BC700 : Ui.NAV_ICON;
         Color hover = on ? color : Ui.NAV_ICON_HOVER;
         // On: a pencil with sparkles; off: a struck-out pencil. The settings half is the pencil with a cog.
         showIcon(toggle, on ? "pencil-sparkles" : "pencil-off", color, hover);

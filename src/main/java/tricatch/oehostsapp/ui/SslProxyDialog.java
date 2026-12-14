@@ -177,22 +177,26 @@ final class SslProxyDialog {
 
         recent.setLayout(new GridBagLayout());
         recent.setBackground(Color.WHITE);
+        recent.setBorder(BorderFactory.createEmptyBorder(Ui.px(4), Ui.px(8), Ui.px(4), 0));
         JScrollPane scroll = Ui.plainScroll(recent);
         scroll.getViewport().setBackground(Color.WHITE);
         scroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+        // The empty state sits in the same framed box as the list, centered, so it reads as the
+        // list's state rather than another line of the description above.
+        JLabel noneText = new JLabel(ctx.m("app.ssl.recent.none"), SwingConstants.CENTER);
+        noneText.setFont(Ui.font(Font.PLAIN, 12.5f));
+        noneText.setForeground(Ui.MUTED);
         JPanel none = new JPanel(new BorderLayout());
-        none.setOpaque(false);
-        JTextPane noneText = desc(ctx.m("app.ssl.recent.none"));
-        Dialogs.fixWidth(noneText, width);
-        none.add(noneText, BorderLayout.NORTH);
-        recentCards.setOpaque(false);
+        none.setBackground(Color.WHITE);
+        none.add(noneText, BorderLayout.CENTER);
+        recentCards.setBackground(Color.WHITE);
         recentCards.add(scroll, "list");
         recentCards.add(none, "none");
 
         JPanel p = new JPanel(new BorderLayout(0, Ui.px(10)));
         p.setOpaque(false);
         p.add(top, BorderLayout.NORTH);
-        p.add(recentCards, BorderLayout.CENTER);
+        p.add(framed(recentCards), BorderLayout.CENTER);
         p.add(rightAligned(clear), BorderLayout.SOUTH);
         return p;
     }
@@ -345,7 +349,8 @@ final class SslProxyDialog {
         c.weighty = 1;
         recent.add(Box.createGlue(), c);
         ((CardLayout) recentCards.getLayout()).show(recentCards, rows.isEmpty() ? "none" : "list");
-        clear.setVisible(!rows.isEmpty());
+        // Disabled rather than hidden, so the button keeps its place when the first domain arrives.
+        clear.setEnabled(!rows.isEmpty());
         recent.revalidate();
         recent.repaint();
     }

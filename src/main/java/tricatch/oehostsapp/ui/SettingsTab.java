@@ -40,6 +40,7 @@ public final class SettingsTab extends JPanel {
 
     private record Page(String id, String titleKey, Supplier<JComponent> build) {}
 
+    /** A folder of pages; a null title is the pages below a line after the last folder, outside any folder. */
     private record Folder(String titleKey, List<Page> pages) {}
 
     private final AppContext ctx;
@@ -62,19 +63,20 @@ public final class SettingsTab extends JPanel {
         this.ctx = ctx;
         this.host = host;
         folders.add(new Folder("app.settings.folder.general", List.of(
-                new Page("about", "app.settings.about.title", () -> new AboutPage(this).build()),
+                new Page("lang", "app.settings.lang.title", this::langPage),
                 new Page("fwd", "app.settings.fwdproxy.title", () -> new ForwardProxyPage(this).build()),
                 new Page("mcp", "app.settings.mcp.title", () -> new McpPage(this).build()),
-                new Page("lang", "app.settings.lang.title", this::langPage),
                 new Page("import", "app.settings.import.title", () -> new DataPage(this).buildImport()),
-                new Page("export", "app.settings.export.title", () -> new DataPage(this).buildExport()),
-                new Page("licenses", "licenses.section.opensource", () -> LicensesPage.build(ctx)))));
+                new Page("export", "app.settings.export.title", () -> new DataPage(this).buildExport()))));
         folders.add(new Folder("app.settings.folder.hosts", List.of(
                 new Page("active", "app.settings.active.title", () -> new ActiveHostsPage(this).build()),
                 new Page("agent", "app.settings.agent.title", () -> new AgentPage(this).build()))));
         folders.add(new Folder("app.settings.folder.proxy", List.of(
                 new Page("ca", "app.settings.ca.title", () -> new CaPage(this).build()),
                 new Page("server", "app.settings.server.title", () -> new ReverseProxyPage(this).build()))));
+        folders.add(new Folder(null, List.of(
+                new Page("about", "app.settings.about.title", () -> new AboutPage(this).build()),
+                new Page("licenses", "licenses.section.opensource", () -> LicensesPage.build(ctx)))));
 
         list.setLayout(new BoxLayout(list, BoxLayout.Y_AXIS));
         list.setBackground(Color.WHITE);
@@ -104,7 +106,7 @@ public final class SettingsTab extends JPanel {
 
         add(Ui.sidebarSplit(ctx, sidebar, right), BorderLayout.CENTER);
         // -Doehostsapp.settings.page=<id> opens another page first (screenshots of the other pages).
-        select(System.getProperty("oehostsapp.settings.page", folders.get(0).pages().get(0).id()));
+        select(System.getProperty("oehostsapp.settings.page", "lang"));
     }
 
     // ── For the pages ───────────────────────────────────────────
@@ -177,6 +179,14 @@ public final class SettingsTab extends JPanel {
     private void renderList() {
         list.removeAll();
         for (Folder f : folders) {
+            if (f.titleKey() == null) {
+                list.add(divider());
+                for (Page p : f.pages()) {
+                    boolean active = p.id().equals(activeId);
+                    list.add(row(Ui.icon("file", 15, new Color(0x8a8d83)), ctx.m(p.titleKey()), active, 0, () -> select(p.id())));
+                }
+                continue;
+            }
             boolean closed = collapsed.contains(f.titleKey());
             list.add(row(Ui.icon(closed ? "folder" : "folder-open", 16, new Color(0x5e6158)), ctx.m(f.titleKey()), false, 0, () -> {
                 if (!collapsed.remove(f.titleKey())) collapsed.add(f.titleKey());
@@ -190,6 +200,30 @@ public final class SettingsTab extends JPanel {
         }
         list.revalidate();
         list.repaint();
+    }
+
+    /** The thin line between the folders and the pages outside them. */
+    private static JComponent divider() {
+        JPanel line = new JPanel() {
+            @Override
+            public Dimension getMaximumSize() {
+                return new Dimension(Integer.MAX_VALUE, Ui.px(17));
+            }
+
+            @Override
+            public Dimension getPreferredSize() {
+                return new Dimension(0, Ui.px(17));
+            }
+
+            @Override
+            protected void paintComponent(Graphics g) {
+                g.setColor(Ui.BORDER);
+                g.fillRect(Ui.px(8), getHeight() / 2, getWidth() - Ui.px(16), Math.max(1, Ui.px(1)));
+            }
+        };
+        line.setOpaque(false);
+        line.setAlignmentX(LEFT_ALIGNMENT);
+        return line;
     }
 
     /** A 36px rounded row like the oeHosts list ({@code SidebarTree.Row}), indented for pages. */
@@ -268,7 +302,40 @@ public final class SettingsTab extends JPanel {
             radios.add(r);
         }
         return SettingsKit.page(SettingsKit.desc(ctx.m("app.settings.lang.desc")), radios,
-                SettingsKit.line(), fontSizeSection());
+                SettingsKit.line(), fontSizeSection(), SettingsKit.line(), closeSection());
+    }
+
+    /** What the window's close button does (Settings.closeAction); the same choice as the close question. */
+    private JComponent closeSection() {
+        String[] actions = {null, MainWindow.CLOSE_TRAY, MainWindow.CLOSE_QUIT};
+        JComboBox<String> combo = new JComboBox<>(new String[]{
+                ctx.m("app.settings.close.ask"),
+                ctx.m(Ui.MAC ? "app.close.tray.mac" : "app.close.tray.win"),
+                ctx.m("app.close.quit")});
+        Runnable load = () -> {
+            String stored = ctx.settings(st -> st.closeAction);
+            int selected = 0;
+            for (int i = 1; i < actions.length; i++) if (actions[i].equals(stored)) selected = i;
+            if (combo.getSelectedIndex() != selected) combo.setSelectedIndex(selected);
+        };
+        load.run();
+        combo.setFont(Ui.font(Font.PLAIN, 13f));
+        combo.addActionListener(a -> {
+            String action = actions[combo.getSelectedIndex()];
+            if (!java.util.Objects.equals(action, ctx.settings(st -> st.closeAction))) {
+                ctx.saveSettings(st -> st.closeAction = action);
+            }
+        });
+        // The close question's "don't ask again" can change it while this page is built but hidden.
+        combo.addHierarchyListener(e -> {
+            if ((e.getChangeFlags() & java.awt.event.HierarchyEvent.SHOWING_CHANGED) != 0 && combo.isShowing()) load.run();
+        });
+        JLabel label = SettingsKit.label(ctx.m("app.settings.close.label"));
+        SettingsKit.sameWidth(label);
+        JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        left.setOpaque(false);
+        left.add(combo);
+        return OeDialog.stack(10, SettingsKit.desc(ctx.m("app.settings.close.desc")), SettingsKit.formRow(label, left));
     }
 
     /** The font size the whole UI is scaled to (Ui.applyFontSize), chosen from a few steps. */
