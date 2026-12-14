@@ -33,6 +33,8 @@ final class RewriteDialog {
     /** Typing is checked this long after the last key, not on every key. */
     private static final int CHECK_MS = 250;
     private static final Color PROBLEM_LINE = new Color(255, 0, 0, 28);
+    /** What the empty-list note leaves free on its two sides inside the list's box. */
+    private static final int NOTE_MARGIN = 40;
 
     /** Edits not applied yet, kept when the dialog closes for as long as the stored rules are the same. */
     private record Draft(String base, String text) {}
@@ -134,8 +136,7 @@ final class RewriteDialog {
     private JComponent left() {
         JTextPane about = desc(ctx.m("app.rewrite.desc"));
         Dialogs.fixWidth(about, halfWidth);
-        JTextPane syntax = desc(ctx.m("app.rewrite.syntax"));
-        Dialogs.fixWidth(syntax, halfWidth);
+        JComponent syntax = keyedDesc(ctx.m("app.rewrite.syntax"), halfWidth);
         JPanel p = new JPanel(new BorderLayout(0, Ui.px(8)));
         p.setOpaque(false);
         p.add(OeDialog.stack(14, about, label(ctx.m("app.rewrite.rules"))), BorderLayout.NORTH);
@@ -154,18 +155,19 @@ final class RewriteDialog {
         JScrollPane scroll = Ui.plainScroll(list);
         scroll.getViewport().setBackground(Color.WHITE);
         scroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
-        JPanel note = new JPanel(new BorderLayout());
-        note.setOpaque(false);
-        Dialogs.fixWidth(listNote, width);
-        note.add(listNote, BorderLayout.NORTH);
-        listCards.setOpaque(false);
+        // No rules (or rules that do not parse): the note sits in the same framed box as the list,
+        // centered, so it reads as the list's state rather than another line of the description.
+        JPanel note = new JPanel(new GridBagLayout());
+        note.setBackground(Color.WHITE);
+        note.add(listNote);
+        listCards.setBackground(Color.WHITE);
         listCards.add(scroll, "list");
         listCards.add(note, "note");
 
         JPanel p = new JPanel(new BorderLayout(0, Ui.px(10)));
         p.setOpaque(false);
         p.add(top, BorderLayout.NORTH);
-        p.add(listCards, BorderLayout.CENTER);
+        p.add(framed(listCards), BorderLayout.CENTER);
         return p;
     }
 
@@ -237,8 +239,12 @@ final class RewriteDialog {
         RewriteRules rules = valid ? Rewrite.parseOrNone(text) : RewriteRules.NONE;
         if (!valid || rules.rules().isEmpty()) {
             listNote.setText(ctx.m(valid ? "app.rewrite.list.none" : "app.rewrite.list.invalid"));
+            javax.swing.text.SimpleAttributeSet center = new javax.swing.text.SimpleAttributeSet();
+            javax.swing.text.StyleConstants.setAlignment(center, javax.swing.text.StyleConstants.ALIGN_CENTER);
+            listNote.getStyledDocument().setParagraphAttributes(0, listNote.getDocument().getLength(), center, false);
             listNote.setPreferredSize(null);
-            Dialogs.fixWidth(listNote, halfWidth - RIGHT_INSET);
+            // Narrower than the box, so a wrapped note keeps a margin from the frame.
+            Dialogs.fixWidth(listNote, halfWidth - RIGHT_INSET - NOTE_MARGIN);
             ((CardLayout) listCards.getLayout()).show(listCards, "note");
             return;
         }
