@@ -21,7 +21,6 @@ import java.util.List;
 final class SslProxyControls {
 
     /** Amber: the Network table's color for 4xx. */
-    private static final Color PROBLEM = new Color(0xb8860b);
 
     private final AppContext ctx;
     private final Runnable openCaSettings;
@@ -133,7 +132,8 @@ final class SslProxyControls {
     void refresh() {
         boolean on = ctx.settings(st -> st.sslProxy.enabled);
         List<String> problems = on ? problems(ctx, trusted(), ctx.settings(st -> st.sslProxy.domains)) : List.of();
-        Color color = !on ? Ui.NAV_ICON : problems.isEmpty() ? Ui.BC700 : PROBLEM;
+        // Green whenever on, like every switch of the Network tab; problems are in the tooltip.
+        Color color = on ? Ui.BC700 : Ui.NAV_ICON;
         Color hover = on ? color : Ui.NAV_ICON_HOVER;
         showIcon(toggle, on ? "lock-open" : "lock", color, hover);
         // The shackle follows the switch: no closed lock next to an open one.

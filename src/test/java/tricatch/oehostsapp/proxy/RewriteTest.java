@@ -78,6 +78,30 @@ class RewriteTest {
     }
 
     @Test
+    void withoutRule_cutsOneRule_andKeepsTheOthersAsWritten() {
+        String a = "- name: a\n  match: { host: a.com }\n  response: { status: 201 }\n";
+        String b = "# about b\n- name: b\n  match:\n    host: b.com\n  response:\n    status: 202\n";
+        String c = "- name: c\n  match: { host: c.com }\n  response: { status: 203 }\n";
+        String rules = a + "\n" + b + "\n" + c;
+        assertEquals(List.of("a", "c"), labels(Rewrite.withoutRule(rules, 1)));
+        assertEquals(List.of("b", "c"), labels(Rewrite.withoutRule(rules, 0)));
+        String noLast = Rewrite.withoutRule(rules, 2);
+        assertEquals(List.of("a", "b"), labels(noLast));
+        assertFalse(noLast.endsWith("\n\n"), noLast);
+        assertEquals("", Rewrite.withoutRule(a, 0));
+        assertNull(Rewrite.withoutRule(rules, 3));
+        assertNull(Rewrite.withoutRule("[ { match: { host: a.com }, response: { status: 201 } } ]", 0));
+        assertNull(Rewrite.withoutRule("- match: {}", 0));
+        // A wizard-made rule appended and taken away again leaves the rules as they were.
+        String rule = new NewRewriteRule("", "d.com", "/x", false, "GET", NewRewriteRule.Action.STATUS, null, null, "204", null).yaml();
+        assertEquals(rules, Rewrite.withoutRule(Rewrite.withRule(rules, rule), 3));
+    }
+
+    private static List<String> labels(String rules) {
+        return RewriteRules.parse(rules).rules().stream().map(RewriteRule::label).toList();
+    }
+
+    @Test
     void serverName_dropsThePortAndTheDot() {
         assertEquals("a.com", Rewrite.serverName("A.com:8443"));
         assertEquals("a.com", Rewrite.serverName("a.com."));

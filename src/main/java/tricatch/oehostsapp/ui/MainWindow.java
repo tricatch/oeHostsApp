@@ -240,7 +240,12 @@ public final class MainWindow {
      */
     private void screenshots(String prefix) {
         List<Runnable> list = new java.util.ArrayList<>(List.of(() -> hosts.showDirectCmd(true), hosts::showShare,
-                hosts::showShareWithTemp, hosts::showUrlImport, monitor::showSslSettings, monitor::showRewriteSettings, () -> PresetsDialog.show(ctx, true),
+                hosts::showShareWithTemp, hosts::showUrlImport, monitor::showSslSettings, monitor::showRewriteSettings,
+                () -> RewriteWizard.show(ctx, new RewriteWizard.Prefill("GET", "api.example.com:443", "/v1/users?id=7")),
+                () -> RewriteWizard.show(ctx, new RewriteWizard.Prefill("GET", "api.example.com", "/v1/users", "{\n  \"users\": [],\n  \"admin\": false\n}\n", null, null, null)),
+                () -> RewriteWizard.show(ctx, null, tricatch.oehostsapp.proxy.NewRewriteRule.Action.MOCK),
+                () -> RewriteWizard.show(ctx, null, tricatch.oehostsapp.proxy.NewRewriteRule.Action.HEADER),
+                () -> PresetsDialog.show(ctx, true),
                 () -> TrayPanel.showForShot(false), () -> TrayPanel.showForShot(true), TrayPanel::showMenuForShot, MainWindow::askClose));
         if (notesShot != null) {
             // Only after an update (lastRunVersion older than this version); fetched on the event thread, a picture only.

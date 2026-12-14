@@ -303,53 +303,6 @@ final class SettingsKit {
         return a;
     }
 
-    /**
-     * {@link #desc} text laid out as a two-column list, {@code width} wide: a line written
-     * {@code key\tdescription} puts the key in the first column and the description, wrapping
-     * inside its own column, in the second; a line without a tab spans both. Spaces cannot line
-     * the columns up because the UI font is proportional.
-     */
-    static JComponent keyedDesc(String text, int width) {
-        String[] lines = text.split("\n");
-        FontMetrics fm = new JLabel().getFontMetrics(Ui.font(Font.PLAIN, 12.5f));
-        int keyWidth = 0;
-        for (String line : lines) {
-            int tab = line.indexOf('\t');
-            if (tab >= 0) keyWidth = Math.max(keyWidth, fm.stringWidth(line.substring(0, tab)));
-        }
-        keyWidth += Ui.px(16);
-        int total = Ui.px(width);
-
-        JPanel p = new JPanel(new GridBagLayout());
-        p.setOpaque(false);
-        GridBagConstraints c = new GridBagConstraints();
-        c.anchor = GridBagConstraints.FIRST_LINE_START;
-        for (int y = 0; y < lines.length; y++) {
-            String line = lines[y];
-            int tab = line.indexOf('\t');
-            c.gridy = y;
-            if (tab >= 0) {
-                c.gridx = 0;
-                c.gridwidth = 1;
-                p.add(sized(desc(line.substring(0, tab)), keyWidth), c);
-                c.gridx = 1;
-                p.add(sized(desc(line.substring(tab + 1).strip()), total - keyWidth), c);
-            } else {
-                c.gridx = 0;
-                c.gridwidth = 2;
-                p.add(sized(desc(line), total), c);
-            }
-        }
-        return p;
-    }
-
-    /** Fixes a text pane's width in pixels (already scaled) and lets its height follow the wrapping. */
-    private static JTextPane sized(JTextPane t, int w) {
-        t.setSize(new Dimension(w, Short.MAX_VALUE));
-        t.setPreferredSize(new Dimension(w, t.getPreferredSize().height));
-        return t;
-    }
-
     /** A small bold gray label above or in front of a field. */
     static JLabel label(String text) {
         JLabel l = new JLabel(text);

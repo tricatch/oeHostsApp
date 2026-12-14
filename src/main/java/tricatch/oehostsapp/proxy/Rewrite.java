@@ -170,6 +170,34 @@ public final class Rewrite {
         return rules.substring(0, at) + "enabled: false\n" + " ".repeat(first.getStartMark().getColumn()) + rules.substring(at);
     }
 
+    /**
+     * {@code rules} without the {@code index}-th rule, or null when it cannot be cut out (text with
+     * problems, or a list written in flow style). The rule goes from its own line to the next rule's,
+     * comments and blank lines after it included; removing the last rule leaves an empty text.
+     */
+    public static String withoutRule(String rules, int index) {
+        if (rules == null || !RewriteRules.problems(rules).isEmpty()) return null;
+        Node root;
+        try {
+            root = new Yaml(new SafeConstructor(new LoaderOptions())).compose(new StringReader(rules));
+        } catch (RuntimeException e) {
+            return null;
+        }
+        if (!(root instanceof SequenceNode list) || list.getFlowStyle() == DumperOptions.FlowStyle.FLOW) return null;
+        List<Node> items = list.getValue();
+        if (index < 0 || index >= items.size()) return null;
+        int from = lineStart(rules, items.get(index).getStartMark().getIndex());
+        int to = index + 1 < items.size() ? lineStart(rules, items.get(index + 1).getStartMark().getIndex()) : rules.length();
+        String next = rules.substring(0, from) + rules.substring(to);
+        if (next.isBlank()) return "";
+        // The last rule gone: no blank lines left at the end.
+        return next.stripTrailing() + "\n";
+    }
+
+    private static int lineStart(String text, int at) {
+        return text.lastIndexOf('\n', Math.max(0, at - 1)) + 1;
+    }
+
     /** The host of a Host header value: without the port and a trailing dot, lower case. */
     static String serverName(String host) {
         String name = host == null ? "" : host.strip();
