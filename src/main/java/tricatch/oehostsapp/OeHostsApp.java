@@ -70,6 +70,8 @@ public final class OeHostsApp {
             PrintStream err = new PrintStream(new FileOutputStream(FileDescriptor.err), true, StandardCharsets.UTF_8);
             System.exit(McpCli.run(dataDir, command, out, err));
         }
+        // The window's path from here on: before the single-instance lock and before AWT starts.
+        respawnForMenuBar(args);
         org.slf4j.LoggerFactory.getLogger(OeHostsApp.class).info("oeHostsApp {} on Java {} ({} {}), data {}", version(),
                 System.getProperty("java.version"), System.getProperty("os.name"), System.getProperty("os.arch"),
                 dataDir.toAbsolutePath());
@@ -113,6 +115,45 @@ public final class OeHostsApp {
         Update.cleanUp();
         Update.checkInBackground();
         instance.watchFocusRequests(MainWindow::bringToFront);
+    }
+
+    /** Set on the copy {@link #respawnForMenuBar} starts, so it does not start another. */
+    private static final String RESPAWNED = "oehostsapp.respawned";
+
+    /**
+     * macOS: starts this app again as a new child process and ends this one. The app bundle's
+     * executable is a shell script that {@code exec}s the launcher script, which {@code exec}s java:
+     * the PID stays the one macOS registered for the bundle, but its "pid version" changes, and the
+     * menu bar (MenuBarAgent) then refuses the process's status item ("process has mismatched pid
+     * version"), so the tray icon is added without an error and never shown. A freshly created
+     * child has no such mismatch. The child gets the same JVM options (-Xdock:name, -Xdock:icon,
+     * -D...) and arguments, and inherits stdout/stderr, which the launcher sends to the log file.
+     * Not for the command line (its exit code would be lost) nor under a debugger (the child could
+     * not open the same debug port). If the child cannot be started, this process just goes on.
+     */
+    private static void respawnForMenuBar(String[] args) {
+        // Not Ui.MAC: loading Ui here would touch AWT classes before the child is started.
+        boolean mac = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).startsWith("mac");
+        if (!mac || Boolean.getBoolean(RESPAWNED)) return;
+        String exe = ProcessHandle.current().info().command().orElse(null);
+        if (exe == null) return;
+        List<String> jvm = java.lang.management.ManagementFactory.getRuntimeMXBean().getInputArguments();
+        if (jvm.stream().anyMatch(a -> a.startsWith("-agentlib:jdwp") || a.startsWith("-Xrunjdwp"))) return;
+        List<String> cmd = new ArrayList<>();
+        cmd.add(exe);
+        cmd.addAll(jvm);
+        cmd.add("-D" + RESPAWNED + "=true");
+        cmd.add("-cp");
+        cmd.add(System.getProperty("java.class.path"));
+        cmd.add(OeHostsApp.class.getName());
+        cmd.addAll(List.of(args));
+        try {
+            new ProcessBuilder(cmd).inheritIO().start();
+        } catch (java.io.IOException | RuntimeException e) {
+            System.err.println("[oehostsapp] could not start again for the menu bar icon: " + e.getMessage());
+            return;
+        }
+        System.exit(0);
     }
 
     /**

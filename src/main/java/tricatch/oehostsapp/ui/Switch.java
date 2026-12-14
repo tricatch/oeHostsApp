@@ -39,12 +39,21 @@ public final class Switch extends JComponent {
         addMouseListener(new MouseAdapter() {
             @Override
             public void mousePressed(MouseEvent e) {
-                if (!isEnabled() || !SwingUtilities.isLeftMouseButton(e)) return;
+                if (!SwingUtilities.isLeftMouseButton(e)) return;
                 e.consume();
-                setOn(!Switch.this.on);
-                for (Consumer<Boolean> l : List.copyOf(listeners)) l.accept(Switch.this.on);
+                click();
             }
         });
+    }
+
+    /**
+     * Flips the switch as a user click does, listeners included (another control mirroring this
+     * one, like the tray panel's). Does nothing while disabled.
+     */
+    public void click() {
+        if (!isEnabled()) return;
+        setOn(!on);
+        for (Consumer<Boolean> l : List.copyOf(listeners)) l.accept(on);
     }
 
     /** Called with the new state after a user click (not after {@link #setOn}). */

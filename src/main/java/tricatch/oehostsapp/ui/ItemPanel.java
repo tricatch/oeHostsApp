@@ -85,21 +85,7 @@ final class ItemPanel {
             }
 
             public void toggled(Store.Item item) {
-                // An item with a problem cannot be turned on; for the open item that is what the
-                // editor shows, even while the edit is still unsaved. Turning one off always works.
-                if (!item.selected) {
-                    String text = isActive(item.id) ? editor.getText() : item.content;
-                    Invalid why = hooks.invalid(text == null ? "" : text);
-                    if (why != null) {
-                        tree.render();
-                        ctx.toast(ctx.m("app.item.select.invalid", why.message()));
-                        return;
-                    }
-                }
-                ctx.store(s -> s.toggleSelected(spec.kind(), item.id));
-                tree.render();
-                showSelected();
-                hooks.changed();
+                toggle(item);
             }
 
             public void renamed(Store.Item item) {
@@ -549,6 +535,29 @@ final class ItemPanel {
     /** Saves a pending edit now (window closing, rebuild). */
     void flush() {
         autosave.flush();
+    }
+
+    /**
+     * Turns an item on or off, from its switch in the list or from outside the screen (the tray
+     * panel). Returns its new state; an item that cannot be turned on stays off, with a message.
+     */
+    boolean toggle(Store.Item item) {
+        // An item with a problem cannot be turned on; for the open item that is what the
+        // editor shows, even while the edit is still unsaved. Turning one off always works.
+        if (!item.selected) {
+            String text = isActive(item.id) ? editor.getText() : item.content;
+            Invalid why = hooks.invalid(text == null ? "" : text);
+            if (why != null) {
+                tree.render();
+                ctx.toast(ctx.m("app.item.select.invalid", why.message()));
+                return false;
+            }
+        }
+        Store.Item r = ctx.store(s -> s.toggleSelected(spec.kind(), item.id));
+        tree.render();
+        showSelected();
+        hooks.changed();
+        return r != null && r.selected;
     }
 
     /**

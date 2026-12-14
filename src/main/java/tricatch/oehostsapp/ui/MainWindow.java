@@ -70,8 +70,81 @@ public final class MainWindow {
         // Another device's first request to the proxy service asks here (on the proxy's thread).
         tricatch.oehostsapp.proxy.ClientAccess.setAsker(r -> SwingUtilities.invokeLater(() -> askAccess(r)));
         String shot = System.getProperty("oehostsapp.shot");
+        // Not in screenshot mode: that run exits by itself and should leave no icon behind.
+        if (shot == null) TrayPanel.install();
         w.showReleaseNotesAfterUpdate(store, shot != null);
         if (shot != null) w.screenshots(shot);
+    }
+
+    /** The window on screen, for the tray panel; null before it is built. */
+    static MainWindow current() {
+        return shown;
+    }
+
+    AppContext context() {
+        return ctx;
+    }
+
+    HostsTab hostsTab() {
+        return hosts;
+    }
+
+    static final String CLOSE_TRAY = "tray";
+    static final String CLOSE_QUIT = "quit";
+
+    /** The close button with the tray icon there: what Settings.closeAction says, or the question. */
+    private static void closeAsSet() {
+        MainWindow w = shown;
+        if (w == null) return;
+        String action = w.ctx.settings(st -> st.closeAction);
+        if (CLOSE_TRAY.equals(action)) hideToTray();
+        else if (CLOSE_QUIT.equals(action)) quit();
+        else askClose();
+    }
+
+    /**
+     * Asks: hide to the tray (the app, its proxies and the MCP server keep running) or quit. With
+     * "don't ask again" ticked the choice goes to Settings.closeAction (Settings, General). Closing
+     * the question does neither and remembers nothing. EDT only.
+     */
+    private static void askClose() {
+        MainWindow w = shown;
+        if (w == null) return;
+        AppContext ctx = w.ctx;
+        int[] choice = {0};
+        OeDialog.open(ctx, ctx.m("app.close.title"), d -> {
+            JComponent note = OeDialog.note(ctx.m(Ui.MAC ? "app.close.desc.mac" : "app.close.desc.win"));
+            Dialogs.fixWidth(note, 460);
+            d.body(note);
+            JCheckBox remember = new JCheckBox(ctx.m("app.close.remember"));
+            remember.setOpaque(false);
+            remember.setFocusable(false);
+            remember.setFont(Ui.font(Font.PLAIN, 12.5f));
+            remember.setForeground(Ui.MUTED);
+            remember.setToolTipText(ctx.m("app.close.remember.tip"));
+            d.footerLeft(remember);
+            d.button(ctx.m(Ui.MAC ? "app.close.tray.mac" : "app.close.tray.win"), true, () -> {
+                choice[0] = 1;
+                if (remember.isSelected()) ctx.saveSettings(st -> st.closeAction = CLOSE_TRAY);
+                d.dispose();
+            });
+            d.button(ctx.m("app.close.quit"), false, () -> {
+                choice[0] = 2;
+                if (remember.isSelected()) ctx.saveSettings(st -> st.closeAction = CLOSE_QUIT);
+                d.dispose();
+            });
+        });
+        if (choice[0] == 1) hideToTray();
+        else if (choice[0] == 2) quit();
+    }
+
+    /** Saves the window state and pending edits, then hides the window; the app keeps running. */
+    private static void hideToTray() {
+        MainWindow w = shown;
+        if (w == null) return;
+        w.saveWindowState();
+        w.flush();
+        w.frame.setVisible(false);
     }
 
     /** In screenshot mode, the version whose changes {@link #screenshots} shows as a dialog; null otherwise. */
@@ -167,7 +240,8 @@ public final class MainWindow {
      */
     private void screenshots(String prefix) {
         List<Runnable> list = new java.util.ArrayList<>(List.of(() -> hosts.showDirectCmd(true), hosts::showShare,
-                hosts::showShareWithTemp, hosts::showUrlImport, monitor::showSslSettings, monitor::showRewriteSettings, () -> PresetsDialog.show(ctx, true)));
+                hosts::showShareWithTemp, hosts::showUrlImport, monitor::showSslSettings, monitor::showRewriteSettings, () -> PresetsDialog.show(ctx, true),
+                () -> TrayPanel.showForShot(false), () -> TrayPanel.showForShot(true), TrayPanel::showMenuForShot, MainWindow::askClose));
         if (notesShot != null) {
             // Only after an update (lastRunVersion older than this version); fetched on the event thread, a picture only.
             list.add(() -> {
@@ -296,7 +370,8 @@ public final class MainWindow {
         frame.addWindowListener(new WindowAdapter() {
             @Override
             public void windowClosing(WindowEvent e) {
-                quit();
+                if (!TrayPanel.installed()) quit();
+                else closeAsSet();
             }
         });
         // Drawn at each size the OS may pick (title bar, taskbar, Alt+Tab, high DPI), in its style.

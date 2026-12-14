@@ -196,6 +196,11 @@ public final class Settings {
      * the look and feel's default font; null keeps the default size.
      */
     public Integer fontSize;
+    /**
+     * What the window's close button does while the tray icon is there: {@code "tray"} hides the
+     * window, {@code "quit"} quits; anything else (null) asks each time.
+     */
+    public String closeAction;
     /** Folder the CA import dialog last picked a file from. */
     public String caImportDir;
 
