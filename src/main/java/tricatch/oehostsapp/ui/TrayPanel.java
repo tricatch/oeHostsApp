@@ -41,6 +41,8 @@ final class TrayPanel {
 
     private static TrayIcon icon;
     private static JDialog panel;
+    /** macOS: the clear windows under the open panel, one per screen, that catch a click outside it. */
+    private static final List<Window> backdrops = new ArrayList<>();
     private static long hiddenAt;
     /** Two toggles this close together come from one click (a mouse event and an action). */
     private static final long SAME_CLICK_MS = 200;
@@ -110,6 +112,7 @@ final class TrayPanel {
 
                 @Override
                 public void appMovedToBackground(java.awt.desktop.AppForegroundEvent e) {
+                    LOG.debug("tray: app moved to background (panel open: {})", panel != null);
                     SwingUtilities.invokeLater(TrayPanel::hide);
                 }
             });
@@ -202,6 +205,8 @@ final class TrayPanel {
     }
 
     private static void hide() {
+        for (Window b : backdrops) b.dispose();
+        backdrops.clear();
         if (panel == null) return;
         panel.dispose();
         panel = null;
@@ -243,27 +248,59 @@ final class TrayPanel {
         d.addWindowFocusListener(new WindowFocusListener() {
             @Override
             public void windowGainedFocus(WindowEvent e) {
+                LOG.debug("tray: panel gained focus");
             }
 
             @Override
             public void windowLostFocus(WindowEvent e) {
                 // A preset list or a menu of the panel is its own small window: staying inside the panel.
                 Window to = e.getOppositeWindow();
+                LOG.debug("tray: panel lost focus to {}", to == null ? "another app" : to.getClass().getSimpleName());
                 if (to != null && to.getOwner() == d) return;
                 if (panel == d) hide();
             }
         });
         panel = d;
         place(d, at);
-        // macOS: a click on a menu bar icon leaves the app inactive, so the panel would never have the
-        // focus and never lose it: nothing would close it. Make the app active (its other windows stay
-        // where they are), then the focus and the app's move to the background both close the panel.
+        // macOS: a click on a menu bar icon leaves the app inactive, so the panel would not have the
+        // focus and could not lose it. The backdrops close it on a click anywhere else whether or not the
+        // app became active (macOS 14 and later may refuse the request below); the request, once the
+        // panel is showing, gives the panel the keyboard (its search field, Esc) when macOS allows it.
+        if (Ui.MAC) showBackdrops();
+        d.setVisible(true);
+        d.toFront();
         if (Ui.MAC && Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.APP_REQUEST_FOREGROUND)) {
             Desktop.getDesktop().requestForeground(false);
         }
-        d.setVisible(true);
-        d.toFront();
         d.requestFocus();
+    }
+
+    /**
+     * macOS: a click on the desktop does not make another app active, so neither the focus nor the
+     * app's move to the background tells the panel. A clear window on every screen, under the panel,
+     * takes that click (and one on another app) and closes the panel, as a menu bar menu does: the
+     * click itself goes no further. The menu bar and the Dock stay above it. Fully clear (checked on
+     * macOS: it still takes the click).
+     */
+    private static void showBackdrops() {
+        for (GraphicsDevice gd : GraphicsEnvironment.getLocalGraphicsEnvironment().getScreenDevices()) {
+            JWindow b = new JWindow();
+            b.setFocusableWindowState(false);
+            b.setAlwaysOnTop(true);
+            b.setBackground(new Color(0, 0, 0, 0));
+            ((JComponent) b.getContentPane()).setOpaque(false);
+            b.setBounds(gd.getDefaultConfiguration().getBounds());
+            b.addMouseListener(new MouseAdapter() {
+                @Override
+                public void mousePressed(MouseEvent e) {
+                    LOG.debug("tray: click outside the panel at {},{}", e.getXOnScreen(), e.getYOnScreen());
+                    hide();
+                }
+            });
+            b.setVisible(true);
+            backdrops.add(b);
+            LOG.debug("tray: backdrop {} showing={} opaque={}", b.getBounds(), b.isShowing(), b.isOpaque());
+        }
     }
 
     /** Sizes the panel and puts it next to the icon, inside the screen's usable area. */
