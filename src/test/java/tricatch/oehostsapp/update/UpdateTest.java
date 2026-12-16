@@ -13,9 +13,13 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.jar.Attributes;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
@@ -32,6 +36,10 @@ class UpdateTest {
     private String savedRepo;
     private byte[] jar;
     private String sums;
+    /** The jar's body stops halfway until {@link #release}. */
+    private volatile boolean stall;
+    private final CountDownLatch release = new CountDownLatch(1);
+    private Duration savedStall;
 
     @BeforeEach
     void start() throws Exception {
@@ -51,7 +59,18 @@ class UpdateTest {
         });
         server.createContext("/blob", ex -> {
             ex.sendResponseHeaders(200, jar.length);
-            ex.getResponseBody().write(jar);
+            if (stall) {
+                // Half the body, then the connection stays open with nothing more.
+                ex.getResponseBody().write(jar, 0, jar.length / 2);
+                ex.getResponseBody().flush();
+                try {
+                    release.await(30, TimeUnit.SECONDS);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                }
+            } else {
+                ex.getResponseBody().write(jar);
+            }
             ex.close();
         });
         server.createContext("/o/r/releases/download/9.9.9/SHA256SUMS.txt", ex -> {
@@ -60,7 +79,9 @@ class UpdateTest {
             ex.getResponseBody().write(b);
             ex.close();
         });
+        server.setExecutor(Executors.newCachedThreadPool());
         server.start();
+        savedStall = Update.stallTimeout;
         savedRepo = Update.repo;
         Update.repo = "http://127.0.0.1:" + server.getAddress().getPort() + "/o/r";
     }
@@ -68,6 +89,8 @@ class UpdateTest {
     @AfterEach
     void stop() {
         Update.repo = savedRepo;
+        Update.stallTimeout = savedStall;
+        release.countDown();
         server.stop(0);
     }
 
@@ -132,6 +155,17 @@ class UpdateTest {
         assertEquals(dir.resolve("oehostsapp.jar.new"), out);
         assertArrayEquals(jar, Files.readAllBytes(out));
         assertEquals(100, progress.getLast());
+    }
+
+    @Test
+    void failsADownloadThatStalls() {
+        stall = true;
+        Update.stallTimeout = Duration.ofSeconds(1);
+        long start = System.nanoTime();
+        IOException e = assertThrows(IOException.class, () -> Update.download("9.9.9", dir, p -> {}));
+        assertEquals("timeout", Update.reason(e));
+        assertTrue(System.nanoTime() - start < TimeUnit.SECONDS.toNanos(10), "gave up after the stall timeout");
+        assertFalse(Files.exists(dir.resolve("oehostsapp.jar.new")));
     }
 
     @Test

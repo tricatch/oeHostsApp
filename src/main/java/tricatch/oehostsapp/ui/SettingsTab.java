@@ -57,6 +57,8 @@ public final class SettingsTab extends JPanel {
     private final Set<String> metaPages = new HashSet<>();
     /** The pages' status labels in {@link #metaStatus}, dropped with the pages by {@link #rebuildPages}. */
     private final List<JComponent> statusLabels = new ArrayList<>();
+    /** The About page last built (null before), for {@link #showUpdate}. */
+    private AboutPage about;
 
     SettingsTab(AppContext ctx, Host host) {
         super(new BorderLayout());
@@ -75,7 +77,7 @@ public final class SettingsTab extends JPanel {
                 new Page("ca", "app.settings.ca.title", () -> new CaPage(this).build()),
                 new Page("server", "app.settings.server.title", () -> new ReverseProxyPage(this).build()))));
         folders.add(new Folder(null, List.of(
-                new Page("about", "app.settings.about.title", () -> new AboutPage(this).build()),
+                new Page("about", "app.settings.about.title", () -> (about = new AboutPage(this)).build()),
                 new Page("licenses", "licenses.section.opensource", () -> LicensesPage.build(ctx)))));
 
         list.setLayout(new BoxLayout(list, BoxLayout.Y_AXIS));
@@ -160,6 +162,12 @@ public final class SettingsTab extends JPanel {
 
     void showPage(String id) {
         if (!id.equals(activeId)) select(id);
+    }
+
+    /** Shows Settings → About with its update row lit up (the navbar's update button). */
+    void showUpdate() {
+        showPage("about");
+        if (about != null) about.highlightUpdate();
     }
 
     private void select(String id) {

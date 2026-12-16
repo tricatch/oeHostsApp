@@ -8,7 +8,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.management.ManagementFactory;
 import java.net.URI;
@@ -16,6 +15,7 @@ import java.net.URLDecoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -25,6 +25,12 @@ import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Flow;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.IntConsumer;
 import java.util.jar.JarFile;
 import java.util.regex.Pattern;
@@ -48,6 +54,8 @@ public final class Update {
 
     /** The releases come from here; {@code -Doehostsapp.update.repo=<url>} points at a test server. */
     static volatile String repo = System.getProperty("oehostsapp.update.repo", "https://github.com/tricatch/oeHostsApp");
+    /** A download that receives no byte for this long fails (the tests shorten it). */
+    static volatile Duration stallTimeout = Duration.ofSeconds(30);
     static final String JAR_NAME = "oehostsapp.jar";
     static final String NEW_SUFFIX = ".new";
     private static final Pattern TAG = Pattern.compile("[0-9A-Za-z][0-9A-Za-z.\\-]*");
@@ -302,9 +310,11 @@ public final class Update {
 
         boolean ok = false;
         try {
-            HttpResponse<InputStream> r = http.send(request(base + asset), HttpResponse.BodyHandlers.ofInputStream());
+            // A publisher, not an InputStream: the request timeout ends at the response headers, and
+            // a blocked InputStream read cannot be woken, so a stalled body would hang forever.
+            HttpResponse<Flow.Publisher<List<ByteBuffer>>> r = http.send(request(base + asset), HttpResponse.BodyHandlers.ofPublisher());
             if (r.statusCode() != 200) {
-                r.body().close();
+                r.body().subscribe(new BodyCopy(null, null));
                 throw new IOException(asset + ": HTTP " + r.statusCode());
             }
             long total = r.headers().firstValueAsLong("content-length").orElse(-1);
@@ -314,15 +324,12 @@ public final class Update {
             } catch (java.security.NoSuchAlgorithmException e) {
                 throw new IOException(e);
             }
-            try (InputStream in = r.body(); OutputStream os = Files.newOutputStream(out)) {
-                byte[] buf = new byte[64 * 1024];
-                long done = 0;
-                for (int n; (n = in.read(buf)) > 0; ) {
-                    os.write(buf, 0, n);
-                    sha.update(buf, 0, n);
-                    done += n;
+            try (OutputStream os = Files.newOutputStream(out)) {
+                BodyCopy copy = new BodyCopy(os, sha);
+                r.body().subscribe(copy);
+                copy.await(stallTimeout, done -> {
                     if (total > 0) progress.accept((int) Math.min(99, done * 100 / total));
-                }
+                });
             }
             String actual = HexFormat.of().formatHex(sha.digest());
             if (!actual.equals(expected)) throw new IOException("checksum mismatch");
@@ -330,6 +337,96 @@ public final class Update {
             ok = true;
         } finally {
             if (!ok) Files.deleteIfExists(out);
+        }
+    }
+
+    /**
+     * Writes a response body to a file and its digest, and fails the download when no byte has come
+     * for a while ({@link #await}). Built with a null stream it only cancels the body (a response
+     * that is not read).
+     */
+    private static final class BodyCopy implements Flow.Subscriber<List<ByteBuffer>> {
+        private final OutputStream os;
+        private final MessageDigest sha;
+        private final CompletableFuture<Void> done = new CompletableFuture<>();
+        private final AtomicLong bytes = new AtomicLong();
+        private volatile long lastData = System.nanoTime();
+        private volatile Flow.Subscription subscription;
+
+        BodyCopy(OutputStream os, MessageDigest sha) {
+            this.os = os;
+            this.sha = sha;
+        }
+
+        @Override
+        public void onSubscribe(Flow.Subscription s) {
+            subscription = s;
+            if (os == null) {
+                s.cancel();
+                done.complete(null);
+            } else {
+                s.request(1);
+            }
+        }
+
+        @Override
+        public void onNext(List<ByteBuffer> items) {
+            if (done.isDone()) return;
+            try {
+                for (ByteBuffer b : items) {
+                    byte[] a = new byte[b.remaining()];
+                    b.get(a);
+                    os.write(a);
+                    sha.update(a);
+                    bytes.addAndGet(a.length);
+                }
+                lastData = System.nanoTime();
+                subscription.request(1);
+            } catch (IOException e) {
+                subscription.cancel();
+                done.completeExceptionally(e);
+            }
+        }
+
+        @Override
+        public void onError(Throwable t) {
+            done.completeExceptionally(t);
+        }
+
+        @Override
+        public void onComplete() {
+            done.complete(null);
+        }
+
+        /**
+         * Waits for the whole body, reporting the bytes so far; throws when {@code stall} passes
+         * without a byte, or on any error. The body is cancelled unless it completed.
+         */
+        void await(Duration stall, java.util.function.LongConsumer progress) throws IOException, InterruptedException {
+            boolean complete = false;
+            try {
+                while (true) {
+                    try {
+                        done.get(200, TimeUnit.MILLISECONDS);
+                        complete = true;
+                        return;
+                    } catch (TimeoutException e) {
+                        progress.accept(bytes.get());
+                        if (System.nanoTime() - lastData > stall.toNanos()) {
+                            throw new java.net.http.HttpTimeoutException("no data for " + stall.toSeconds() + "s");
+                        }
+                    } catch (ExecutionException e) {
+                        Throwable c = e.getCause();
+                        throw c instanceof IOException io ? io : new IOException(c);
+                    }
+                }
+            } finally {
+                if (!complete) {
+                    done.complete(null);
+                    Flow.Subscription s = subscription;
+                    if (s != null) s.cancel();
+                }
+            }
         }
     }
 
