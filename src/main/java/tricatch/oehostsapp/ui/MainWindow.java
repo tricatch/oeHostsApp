@@ -680,24 +680,32 @@ public final class MainWindow {
         if (gear != null) gear.repaint();
     }
 
-    /** The newer release while one is available (until the app is updated); else null. */
+    /**
+     * The newer release while one is available, also while it downloads (the button then leads to
+     * the progress); null otherwise. It goes only when the app restarts into it, so a download that
+     * fails or stalls never leaves the navbar without a way back to the update.
+     */
     private static String pendingUpdate() {
         Update.Status s = Update.status();
-        return s.state() == Update.State.AVAILABLE && s.latest() != null ? s.latest() : null;
+        boolean pending = s.state() == Update.State.AVAILABLE || s.state() == Update.State.DOWNLOADING;
+        return pending && s.latest() != null ? s.latest() : null;
     }
 
     /** Shows the update button next to the gear while a newer release waits, and hides it otherwise. */
     private void updateChanged() {
         if (updateButton == null) return;
         String v = pendingUpdate();
-        if (v != null) {
-            updateButton.setText(ctx.m("app.update.nav", v));
+        String text = v == null ? null : ctx.m("app.update.nav", v);
+        boolean resized = false;
+        if (text != null && !text.equals(updateButton.getText())) {
+            updateButton.setText(text);
             updateButton.setToolTipText(ctx.m("app.update.available", v));
             // As tall as the other navbar buttons, as wide as its text.
             updateButton.setPreferredSize(null);
             updateButton.setPreferredSize(new Dimension(updateButton.getPreferredSize().width, Ui.px(28)));
+            resized = true;
         }
-        if (updateButton.isVisible() != (v != null)) {
+        if (updateButton.isVisible() != (v != null) || resized) {
             updateButton.setVisible(v != null);
             // The bar places its east side by preferred width: lay it out again.
             navBar.revalidate();
@@ -714,7 +722,7 @@ public final class MainWindow {
         p.setOpaque(false);
         updateButton = Ui.navIconButton("download", null, () -> {
             select(SETTINGS);
-            settings.showPage("about");
+            settings.showUpdate();
         });
         updateButton.setFont(Ui.font(Font.BOLD, 12f));
         updateButton.setForeground(Ui.NAV_ICON_HOVER);
