@@ -411,6 +411,61 @@ public final class Ui {
         return p;
     }
 
+    /**
+     * Inputs and the buttons that belong with them in the middle of the navbar
+     * ({@code [input | input | button | ...]}): the frame of {@link #navPair}, once around all of them
+     * with a line between each two. A button highlights its own part; {@link #NAV_ON} on the returned
+     * panel fills the whole frame. The inputs are drawn without a border or background of their own
+     * ({@link #navGroupInput}), and the parts are laid out in a row that narrows the way their minimum
+     * sizes allow.
+     */
+    static JPanel navGroup(JComponent... parts) {
+        JPanel p = new JPanel() {
+            @Override
+            protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                boolean on = Boolean.TRUE.equals(getClientProperty(NAV_ON));
+                int w = getWidth() - 1, h = getHeight() - 1;
+                g2.setColor(on ? Color.WHITE : new Color(255, 255, 255, 64));
+                g2.fillRoundRect(0, 0, w, h, px(12), px(12));
+                for (JComponent c : parts) {
+                    if (!(c instanceof JButton b) || !b.isEnabled() || !b.getModel().isRollover()) continue;
+                    Graphics2D lit = (Graphics2D) g2.create();
+                    // The frame's shape, cut at the lines on either side: round only at the ends.
+                    lit.clipRect(b.getX(), 0, b.getWidth(), h + 1);
+                    lit.setColor(on ? BC100 : new Color(255, 255, 255, 110));
+                    lit.fillRoundRect(0, 0, w, h, px(12), px(12));
+                    lit.dispose();
+                }
+                g2.setColor(new Color(0, 0, 0, 50));
+                for (int i = 1; i < parts.length; i++) g2.fillRect(parts[i].getX() - 1, px(6), 1, h + 1 - 2 * px(6));
+                g2.setColor(new Color(0, 0, 0, 64));
+                g2.drawRoundRect(0, 0, w, h, px(12), px(12));
+                g2.dispose();
+            }
+        };
+        p.setLayout(new BoxLayout(p, BoxLayout.X_AXIS));
+        p.setOpaque(false);
+        for (int i = 0; i < parts.length; i++) {
+            if (i > 0) p.add(Box.createRigidArea(new Dimension(1, px(28)))); // the line
+            p.add(parts[i]);
+            if (parts[i] instanceof JButton b) b.getModel().addChangeListener(e -> p.repaint());
+        }
+        return p;
+    }
+
+    /** An input inside a {@link #navGroup}: no border, no background, the group's height. */
+    static <T extends JComponent> T navGroupInput(T c) {
+        c.setOpaque(false);
+        c.setBackground(new Color(0, 0, 0, 0));
+        c.setFont(font(Font.PLAIN, 12.5f));
+        c.putClientProperty("FlatLaf.style", "borderWidth:0; focusWidth:0; innerFocusWidth:0; arc:0"
+                + (c instanceof JComboBox ? "; buttonBackground:#00000000; buttonSeparatorWidth:0; padding:0,10,0,4"
+                : "; margin:0,8,0,8"));
+        return c;
+    }
+
     /** One half of a {@link #navPair}: only an icon, which the caller sets. */
     static JButton navPairButton(String tooltip, Runnable action) {
         JButton b = new JButton();

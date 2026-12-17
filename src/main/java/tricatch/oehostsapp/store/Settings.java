@@ -172,12 +172,47 @@ public final class Settings {
         public Integer searchHeight;
     }
 
-    /** The Network tab's detail switches, kept across starts. */
+    /** The Network tab's detail switches and search history, kept across starts. */
     public static class Monitor {
         /** Headers, cookies and form/JSON members by name instead of as sent. */
         public boolean sortByName;
         /** Values of those lines start in one column. */
         public boolean alignValues;
+        /** The search's last condition sets used to filter, newest first (at most {@link #SEARCH_HISTORY_MAX}). */
+        public List<SearchSet> searchHistory = new ArrayList<>();
+        /** The search's last single conditions entered, newest first (at most {@link #SEARCH_HISTORY_MAX}). */
+        public List<SearchCondition> searchConditionHistory = new ArrayList<>();
+
+        public static final int SEARCH_HISTORY_MAX = 15;
+    }
+
+    /** A set of search conditions as the Network tab used it: joined all by AND or all by OR. */
+    public static class SearchSet {
+        /** One search from its first condition until its conditions are cleared: its changes update this entry. */
+        public String id;
+        public boolean all = true;
+        public List<SearchCondition> conditions = new ArrayList<>();
+
+        public SearchSet() {}
+
+        public SearchSet(String id, boolean all, List<SearchCondition> conditions) {
+            this.id = id;
+            this.all = all;
+            this.conditions = conditions;
+        }
+    }
+
+    /** One search condition: where it looks ({@code url}, {@code request}, {@code response}, {@code any}) and the expression. */
+    public static class SearchCondition {
+        public String where;
+        public String text;
+
+        public SearchCondition() {}
+
+        public SearchCondition(String where, String text) {
+            this.where = where;
+            this.text = text;
+        }
     }
 
     public ForwardProxy fwdproxy = new ForwardProxy();
@@ -221,6 +256,9 @@ public final class Settings {
         if (openUrlPresets.items == null) openUrlPresets.items = new ArrayList<>();
         if (window == null) window = new Window();
         if (monitor == null) monitor = new Monitor();
+        if (monitor.searchHistory == null) monitor.searchHistory = new ArrayList<>();
+        for (SearchSet set : monitor.searchHistory) if (set.id == null) set.id = java.util.UUID.randomUUID().toString();
+        if (monitor.searchConditionHistory == null) monitor.searchConditionHistory = new ArrayList<>();
         if (reverseProxy.bind == null || reverseProxy.bind.isBlank()) reverseProxy.bind = Network.ALL;
         reverseProxy.bind = reverseProxy.bind.strip();
     }

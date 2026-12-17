@@ -604,6 +604,26 @@ final class McpTools {
                 new Schema().bool("capturing", "true to record, false to stop.", true).build(), this::setCapture);
         add("clear_traffic", "Clear the Network tab", "Removes every captured row from the Network tab.",
                 schema(), a -> clearTraffic());
+        add("get_search", "Read the Network tab's search",
+                "Returns the search of the Network tab: its conditions, joined all by AND or all by OR, what the user "
+                        + "is typing in its field (applied too), how many rows it shows out of the rows the SSL proxy "
+                        + "decrypted (the only rows it searches; the others are hidden while it has a condition), and its "
+                        + "history: the condition sets used to filter (\"searches\", with ids for set_search) and the "
+                        + "single conditions entered. " + SEARCH_HELP + " Offered only while the user has turned on Network "
+                        + "traffic for AI tools.",
+                schema(), a -> getSearch());
+        add("set_search", "Change the Network tab's search",
+                "Replaces the conditions of the Network tab's search, and drops what the user was typing in its field. "
+                        + "The rows shown then are the SSL proxy's rows that match. No conditions clear the search. Give "
+                        + "historyId (from get_search) alone to use a saved search again. The search is saved in its "
+                        + "history as a new entry (or as the entry historyId names). " + SEARCH_HELP,
+                new Schema()
+                        .raw("conditions", "One condition a line: where it looks (url, req, res or any), a space, the "
+                                + "expression. Example: \"url api/*/users\\nres /\"error\":\\s*true/\". Empty: no condition.", false)
+                        .choice("mode", "and: every condition must match (default); or: one is enough.", false, "and", "or")
+                        .text("historyId", "A search's id from get_search: use it again (without conditions or mode).", false)
+                        .build(),
+                this::setSearch);
 
         add("set_launcher_options", "Change the Chrome launcher's options",
                 "Changes the Chrome launcher's options (only the ones given). hostResolverRules and proxyServer cannot both "
@@ -893,6 +913,124 @@ final class McpTools {
     private JsonNode clearTraffic() {
         windowAction(AppControl::clearTraffic);
         return done("The Network tab was cleared.");
+    }
+
+    // ── Search ────────────────────────────────────────────────
+
+    private static final String SEARCH_HELP = "Where: url (the request URL), req (request headers and body, and the "
+            + "WebSocket messages sent), res (response headers and body, and the WebSocket messages received), any (one of "
+            + "these). The expression contains-matches, ignoring case: * matches anything; /.../ is a Java regular "
+            + "expression ((?-i) to match case).";
+
+    private JsonNode getSearch() {
+        trafficSnapshot(); // refuses while traffic is not offered: the search shows what was captured
+        AppControl.Search now = windowCall(AppControl::search);
+        ObjectNode out = searchJson(now);
+        List<Settings.SearchSet> sets;
+        List<Settings.SearchCondition> singles;
+        synchronized (store) {
+            sets = List.copyOf(store.data.settings.monitor.searchHistory);
+            singles = List.copyOf(store.data.settings.monitor.searchConditionHistory);
+        }
+        ArrayNode h = out.putArray("searches");
+        for (Settings.SearchSet set : sets) {
+            ObjectNode n = h.addObject();
+            n.put("id", set.id);
+            n.put("mode", set.all ? "and" : "or");
+            conditionsJson(n.putArray("conditions"), set.conditions);
+        }
+        conditionsJson(out.putArray("recentConditions"), singles);
+        return out;
+    }
+
+    private JsonNode setSearch(JsonNode a) {
+        trafficSnapshot();
+        String lines = rawText(a, "conditions");
+        String mode = optionalText(a, "mode");
+        String historyId = optionalText(a, "historyId");
+        List<Settings.SearchCondition> conditions = new ArrayList<>();
+        boolean all;
+        if (historyId != null) {
+            if (lines != null || mode != null) throw new ToolError("Give historyId alone, without conditions or mode.");
+            Settings.SearchSet set;
+            synchronized (store) {
+                set = store.data.settings.monitor.searchHistory.stream()
+                        .filter(h -> historyId.equals(h.id)).findFirst().orElse(null);
+            }
+            if (set == null) throw new ToolError("No saved search has that id; call get_search for the ids.");
+            for (Settings.SearchCondition c : set.conditions) conditions.add(new Settings.SearchCondition(c.where, c.text));
+            all = set.all;
+        } else {
+            if (lines == null) throw new ToolError("Give conditions (empty to clear the search), or historyId.");
+            if (mode != null && !mode.equals("and") && !mode.equals("or")) throw new ToolError("mode must be and or or.");
+            all = !"or".equals(mode);
+            String[] split = lines.split("\\R");
+            for (int i = 0; i < split.length; i++) {
+                String line = split[i].strip();
+                if (line.isEmpty()) continue;
+                conditions.add(searchCondition(line, i + 1));
+            }
+        }
+        List<Settings.SearchCondition> given = conditions;
+        AppControl.Search now;
+        try {
+            now = windowCall(w -> w.setSearch(given, all, historyId));
+        } catch (IllegalArgumentException e) {
+            throw new ToolError("A condition does not read: " + e.getMessage() + ". Nothing was changed.");
+        }
+        return searchJson(now);
+    }
+
+    /** One line of set_search's conditions: where, a space, the expression. */
+    private static Settings.SearchCondition searchCondition(String line, int number) {
+        int space = line.indexOf(' ');
+        String where = (space < 0 ? line : line.substring(0, space)).toLowerCase(Locale.ROOT);
+        String expression = space < 0 ? "" : line.substring(space + 1).strip();
+        String at = "Line " + number + ": ";
+        if (!List.of("url", "req", "res", "any").contains(where)) {
+            throw new ToolError(at + "starts with \"" + where + "\"; use url, req, res or any." + NOT_STORED);
+        }
+        try {
+            if (tricatch.oehostsapp.proxy.TextFilter.parse(expression) == null) {
+                throw new ToolError(at + "the expression is empty or matches everything." + NOT_STORED);
+            }
+        } catch (java.util.regex.PatternSyntaxException e) {
+            throw new ToolError(at + "not a regular expression: " + e.getDescription() + "." + NOT_STORED);
+        }
+        return new Settings.SearchCondition(where, expression);
+    }
+
+    private static ObjectNode searchJson(AppControl.Search s) {
+        ObjectNode out = JSON.objectNode();
+        out.put("mode", s.all() ? "and" : "or");
+        conditionsJson(out.putArray("conditions"), s.conditions());
+        if (s.typing() == null) out.putNull("typing");
+        else conditionJson(out.putObject("typing"), s.typing());
+        out.put("historyId", s.historyId());
+        if (s.matched() < 0) out.putNull("shown");
+        else out.put("shown", s.matched());
+        out.put("sslRows", s.sslRows());
+        out.put("skippedSlowRows", s.skipped());
+        return out;
+    }
+
+    private static void conditionsJson(ArrayNode out, List<Settings.SearchCondition> cs) {
+        for (Settings.SearchCondition c : cs) conditionJson(out.addObject(), c);
+    }
+
+    private static void conditionJson(ObjectNode n, Settings.SearchCondition c) {
+        n.put("where", c.where);
+        n.put("expression", c.text);
+    }
+
+    private static <T> T windowCall(Function<AppControl, T> call) {
+        AppControl window = AppControl.current();
+        if (window == null) throw new ToolError("The Network tab is not ready; try again.");
+        try {
+            return call.apply(window);
+        } catch (AppControl.Unavailable e) {
+            throw new ToolError(e.getMessage());
+        }
     }
 
     private static void windowAction(java.util.function.Consumer<AppControl> action) {

@@ -6,6 +6,8 @@ import tricatch.oehostsapp.proxy.DecryptedRequests;
 import tricatch.oehostsapp.proxy.ForwardMonitor;
 import tricatch.oehostsapp.proxy.ProxyMonitor;
 import tricatch.oehostsapp.proxy.Rewrite;
+import tricatch.oehostsapp.proxy.SslProxy;
+import tricatch.oehostsapp.proxy.TextFilter;
 import tricatch.oehostsapp.store.Store;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -14,6 +16,8 @@ import javax.swing.*;
 import javax.swing.border.CompoundBorder;
 import javax.swing.border.EmptyBorder;
 import javax.swing.border.MatteBorder;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 import javax.swing.table.AbstractTableModel;
 import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.JTableHeader;
@@ -61,6 +65,8 @@ public final class MonitorTab extends JPanel {
     private static final SimpleDateFormat TIME = new SimpleDateFormat("HH:mm:ss.SSS");
     /** The filter "with content only"; static, so a rebuild of the window keeps it. Not saved. */
     private static boolean contentOnly;
+    /** The most one row may take to be searched; a longer one is left out (and the bar says so). */
+    private static final long SEARCH_ROW_NANOS = 100_000_000L;
     /**
      * Headers, cookies and form/JSON members by name instead of as sent. Read from
      * {@code settings.monitor} when the tab is built and saved there on every click.
@@ -82,6 +88,8 @@ public final class MonitorTab extends JPanel {
         byte[] reqBody, resBody;
         Integer code;
         final List<String> ws = new ArrayList<>();
+        /** For each of {@link #ws}: whether the client sent it (else the server). */
+        final List<Boolean> wsSent = new ArrayList<>();
 
         // Of the proxy service's rows only.
         boolean forward, tunnel, decryptedWithoutRequest, untracked;
@@ -95,6 +103,15 @@ public final class MonitorTab extends JPanel {
 
         long bodyBytes;
         boolean bodiesDropped;
+
+        /**
+         * A request the SSL proxy decrypted (its Host was selected when it came), or a tunnel to such
+         * a domain that left no request: the only rows the search fields look at.
+         */
+        boolean ssl;
+        /** The search ({@link #searchGen}) {@link #searchHit} was worked out for; -1 after a change. */
+        int searchGen = -1;
+        boolean searchHit;
 
         // Of the reverse proxy's rows only: what Rewrite changed (REQ_REWRITE / RES_REWRITE).
         /** The headers as sent upstream / to the client after Rewrite, or null when it changed none. */
@@ -170,6 +187,11 @@ public final class MonitorTab extends JPanel {
     private JPanel capturePair;
     private JButton filterBtn;
     private boolean recording = true;
+    private final SearchConditions search;
+    /** The generation of the search the rows' {@code searchHit} are for. */
+    private int searchGen;
+    /** A row was left out because searching it took too long. */
+    private boolean searchTooSlow;
     private Runnable gotoCa = () -> {};
     private final SslProxyControls ssl;
     private final RewriteControls rewrite;
@@ -250,13 +272,20 @@ public final class MonitorTab extends JPanel {
         };
         table.addMouseListener(menu);
 
-        JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, tableCards, buildDetail());
+        search = new SearchConditions(ctx, this::searched);
+        JPanel top = new JPanel(new BorderLayout());
+        top.setBackground(Color.WHITE);
+        top.add(search.strip(), BorderLayout.NORTH);
+        top.add(tableCards, BorderLayout.CENTER);
+        JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, top, buildDetail());
         split.setResizeWeight(0.55);
         split.setDividerSize(Ui.px(5));
         split.setBorder(null);
         split.setContinuousLayout(true);
         Ui.lineDivider(split);
         add(split, BorderLayout.CENTER);
+        refilter(); // what the search kept from before a rebuild
+        showSearchResult();
         populate(-1);
         showCard();
         startCapture();
@@ -450,7 +479,8 @@ public final class MonitorTab extends JPanel {
 
     /** Navbar actions of the Network tab: start/stop capture, clear, and the SSL proxy's and Rewrite's switch and settings. */
     public JComponent navActions() {
-        JPanel p = new JPanel(new FlowLayout(FlowLayout.CENTER, Ui.px(6), 0));
+        JPanel p = new JPanel();
+        p.setLayout(new BoxLayout(p, BoxLayout.X_AXIS));
         p.setOpaque(false);
         recordBtn = Ui.navPairButton(null, this::toggleRecording);
         clearBtn = Ui.navPairButton(ctx.m("tooltip.clear"), this::clear);
@@ -461,9 +491,17 @@ public final class MonitorTab extends JPanel {
         // unclear); built but not added, so every row shows.
         filterBtn = Ui.navIconButton("list-filter", null, this::toggleFilter);
         showFilter();
-        p.add(Box.createHorizontalStrut(Ui.px(8))); // sets the SSL proxy's group apart
+        p.add(Box.createHorizontalStrut(Ui.px(20))); // sets the SSL proxy's group apart
         p.add(ssl.panel);
+        p.add(Box.createHorizontalStrut(Ui.px(6)));
         p.add(rewrite.panel);
+        p.add(Box.createHorizontalStrut(Ui.px(20))); // and the search
+        p.add(search.navGroup());
+        // Only the search field narrows in a small window; the buttons keep their size.
+        for (JComponent c : new JComponent[]{capturePair, ssl.panel, rewrite.panel}) {
+            c.setMinimumSize(c.getPreferredSize());
+            c.setMaximumSize(c.getPreferredSize());
+        }
         return p;
     }
 
@@ -520,15 +558,33 @@ public final class MonitorTab extends JPanel {
     private void toggleFilter() {
         contentOnly = !contentOnly;
         showFilter();
+        refilter();
+        showCard();
+    }
+
+    /**
+     * Works out {@link #visible} again from every row, keeping the selected row selected while it
+     * still shows. Rows that only came after the last ones are added as such, so the table does not
+     * lose its selection or scroll position for that.
+     */
+    private void refilter() {
+        List<Row> now = new ArrayList<>();
+        for (Row r : rows) if (shows(r)) now.add(r);
+        if (now.equals(visible)) return;
+        int before = visible.size();
+        if (now.size() > before && now.subList(0, before).equals(visible)) {
+            visible.addAll(now.subList(before, now.size()));
+            model.fireTableRowsInserted(before, visible.size() - 1);
+            return;
+        }
         int selected = table.getSelectedRow();
         Row keep = selected >= 0 && selected < visible.size() ? visible.get(selected) : null;
         visible.clear();
-        for (Row r : rows) if (shows(r)) visible.add(r);
+        visible.addAll(now);
         model.fireTableDataChanged();
         int again = keep == null ? -1 : visible.indexOf(keep);
         if (again >= 0) table.setRowSelectionInterval(again, again);
         else populate(-1);
-        showCard();
     }
 
     private void showFilter() {
@@ -540,8 +596,99 @@ public final class MonitorTab extends JPanel {
         filterBtn.repaint();
     }
 
-    private static boolean shows(Row r) {
-        return !contentOnly || !r.tunnel;
+    private boolean shows(Row r) {
+        if (contentOnly && r.tunnel) return false;
+        if (!searching()) return true;
+        if (!r.ssl) return false;
+        if (r.searchGen != searchGen) {
+            r.searchHit = searchHit(r);
+            r.searchGen = searchGen;
+        }
+        return r.searchHit;
+    }
+
+    private boolean searching() {
+        return search.active();
+    }
+
+    // ── Search ──────────────────────────────────────────────────
+
+    /** The search changed ({@link SearchConditions}): every SSL proxy row is matched again. */
+    private void searched() {
+        searchGen++;
+        searchTooSlow = false;
+        refilter();
+        showCard();
+        showSearchResult();
+    }
+
+    /** The strip's count: the rows that match. */
+    private void showSearchResult() {
+        search.showResult(visible.size(), searchTooSlow);
+    }
+
+    private int sslRows() {
+        int ssl = 0;
+        for (Row r : rows) if (r.ssl) ssl++;
+        return ssl;
+    }
+
+    /** The search and what it finds now, for the MCP tools (see {@link tricatch.oehostsapp.mcp.AppControl#search}). */
+    tricatch.oehostsapp.mcp.AppControl.Search searchState() {
+        SearchConditions.State s = search.state();
+        boolean on = search.active();
+        return new tricatch.oehostsapp.mcp.AppControl.Search(s.all(), s.kept(), s.typing(), s.historyId(),
+                on ? visible.size() : -1, sslRows(), on && searchTooSlow);
+    }
+
+    /** Replaces the search (the MCP tools); see {@link SearchConditions#replace}. */
+    void setSearch(List<tricatch.oehostsapp.store.Settings.SearchCondition> conditions, boolean all, String historyId) {
+        search.replace(conditions, all, historyId);
+    }
+
+    /**
+     * Whether a row of the SSL proxy passes the conditions, all of them or one of them; a condition
+     * that takes too long to search does not match.
+     */
+    private boolean searchHit(Row r) {
+        boolean all = search.matchAll();
+        for (SearchConditions.Condition c : search.conditions()) {
+            if (conditionHit(r, c) != all) return !all;
+        }
+        return all;
+    }
+
+    private boolean conditionHit(Row r, SearchConditions.Condition c) {
+        long deadline = System.nanoTime() + SEARCH_ROW_NANOS;
+        TextFilter f = c.filter();
+        try {
+            return switch (c.where()) {
+                case SearchConditions.REQUEST -> sideHit(r, f, true, deadline);
+                case SearchConditions.RESPONSE -> sideHit(r, f, false, deadline);
+                case SearchConditions.ANY -> f.find(url(r), deadline) || sideHit(r, f, true, deadline) || sideHit(r, f, false, deadline);
+                default -> f.find(url(r), deadline);
+            };
+        } catch (TextFilter.TooSlow e) {
+            searchTooSlow = true;
+            return false;
+        }
+    }
+
+    /**
+     * Whether the search is in one side of the exchange: its headers (as sent and, where Rewrite
+     * changed them, as received), its body (decompressed, text only) and the WebSocket frames that
+     * side sent.
+     */
+    private boolean sideHit(Row r, TextFilter f, boolean request, long deadline) {
+        List<String> shown = request ? r.reqShown() : r.resShown();
+        List<String> original = request ? (r.reqSent != null ? r.reqHeaders : null) : (r.resSent != null ? r.resHeaders : null);
+        if (f.find(String.join("\n", shown), deadline)) return true;
+        if (original != null && f.find(String.join("\n", original), deadline)) return true;
+        if (f.find(ProxyMonitor.bodyText(request ? r.reqBody : r.resBody, shown), deadline)) return true;
+        for (int i = 0; i < r.ws.size(); i++) {
+            if (r.wsSent.get(i) == request && f.find(r.ws.get(i), deadline)) return true;
+        }
+        return false;
     }
 
     /** Starts or stops the capture as the navbar button does (the AI tools); nothing when already so. */
@@ -561,6 +708,8 @@ public final class MonitorTab extends JPanel {
         rows.clear();
         visible.clear();
         byRid.clear();
+        searchTooSlow = false;
+        showSearchResult();
         bodyBytes = 0;
         contentRows = tunnelRows = 0;
         model.fireTableDataChanged();
@@ -578,7 +727,8 @@ public final class MonitorTab extends JPanel {
 
     private void showCard() {
         emptyText.setText(ctx.m(!recording ? "app.monitor.empty.stopped"
-                : !rows.isEmpty() ? "app.monitor.empty.filtered" : "app.monitor.empty"));
+                : rows.isEmpty() ? "app.monitor.empty"
+                : searching() ? "app.monitor.search.none" : "app.monitor.empty.filtered"));
         ((CardLayout) tableCards.getLayout()).show(tableCards, visible.isEmpty() ? "empty" : "table");
     }
 
@@ -586,6 +736,7 @@ public final class MonitorTab extends JPanel {
         Traffic.clearSource(trafficSource);
         flushTimer.stop();
         liveTimer.stop();
+        search.stop();
         stopCapture();
         incoming.clear();
     }
@@ -637,7 +788,9 @@ public final class MonitorTab extends JPanel {
             if (d.due() > now) return false;
             ForwardMonitor.Exchange x = d.tunnel();
             if (decrypted.leftNoRequest(x.host(), x.startedAt(), x.sent())) {
-                applyForward(x, changed, added).decryptedWithoutRequest = true;
+                Row r = applyForward(x, changed, added);
+                r.decryptedWithoutRequest = true;
+                r.ssl = SslProxy.decrypts(x.host());
             }
             return true;
         });
@@ -646,11 +799,20 @@ public final class MonitorTab extends JPanel {
         // Follows the new rows while the list is scrolled to its end, with a row selected or not;
         // scrolled up (to read an older row), it stays where it is.
         boolean follow = atEnd();
-        int firstNew = visible.size();
-        for (Row r : added) if (shows(r)) visible.add(r);
-        if (visible.size() > firstNew) model.fireTableRowsInserted(firstNew, visible.size() - 1);
-        trimRows();
-        trimBodies();
+        if (searching()) {
+            // A changed row may pass the search now (its body came) or no longer: all of them again.
+            for (Row r : changed) r.searchGen = -1;
+            trimRows();
+            trimBodies();
+            refilter();
+            showSearchResult();
+        } else {
+            int firstNew = visible.size();
+            for (Row r : added) if (shows(r)) visible.add(r);
+            if (visible.size() > firstNew) model.fireTableRowsInserted(firstNew, visible.size() - 1);
+            trimRows();
+            trimBodies();
+        }
         // Repaints what is on screen, whatever the size of the batch.
         if (!visible.isEmpty()) model.fireTableRowsUpdated(0, visible.size() - 1);
         showCard();
@@ -698,6 +860,8 @@ public final class MonitorTab extends JPanel {
                 r.reqTs = e.timestamp();
                 r.reqHeaders = e.headers();
                 parseRequestLine(r);
+                // Decided when it came: the SSL proxy's domains may change later.
+                r.ssl = SslProxy.decrypts(r.host);
                 decrypted.saw(ProxyMonitor.header(e.headers(), "Host"), e.timestamp());
             }
             case RES_HEADER -> {
@@ -726,6 +890,7 @@ public final class MonitorTab extends JPanel {
             case WS_FRAME -> {
                 String text = e.body() == null ? "" : new String(e.body(), StandardCharsets.UTF_8);
                 boolean binary = e.opcode() != null && e.opcode() == 2;
+                r.wsSent.add("REQ".equals(e.wsDirection()));
                 r.ws.add(TIME.format(new Date(e.timestamp())) + "  " + ("REQ".equals(e.wsDirection()) ? "→" : "←")
                         + "  " + (binary ? ctx.m("app.monitor.binary.body", e.body() == null ? 0 : e.body().length) : text));
             }

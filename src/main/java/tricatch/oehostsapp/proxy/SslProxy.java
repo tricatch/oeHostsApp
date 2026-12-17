@@ -93,6 +93,16 @@ public final class SslProxy {
         return r;
     }
 
+    /** Whether the rules in force decrypt {@code host} (a Host header or CONNECT target, a port allowed). */
+    public static boolean decrypts(String host) {
+        if (host == null || host.isBlank()) return false;
+        try {
+            return effective().matches(ForwardProxy.HostPort.parse(host, HTTPS).host());
+        } catch (RuntimeException e) {
+            return false; // not a host at all
+        }
+    }
+
     /** Whether any domain is being decrypted (the Network tab then has something to show without a vhost). */
     public static boolean active() {
         return effective().selectsAny();
