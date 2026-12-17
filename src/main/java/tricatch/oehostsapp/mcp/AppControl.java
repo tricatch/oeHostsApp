@@ -44,6 +44,26 @@ public interface AppControl {
     /** Clears the Network tab's rows. */
     void clearTraffic();
 
+    /**
+     * The Network tab's search: the kept conditions joined all by AND ({@code all}) or all by OR,
+     * what is being typed in its field (also applied; null when nothing), the history entry it is,
+     * the rows it shows ({@code -1} while there is no condition) out of the SSL proxy's rows, and
+     * whether a row was left out for taking too long to search.
+     */
+    record Search(boolean all, List<tricatch.oehostsapp.store.Settings.SearchCondition> conditions,
+                  tricatch.oehostsapp.store.Settings.SearchCondition typing, String historyId,
+                  int matched, int sslRows, boolean skipped) {}
+
+    /** The Network tab's search as it stands. */
+    Search search();
+
+    /**
+     * Replaces the Network tab's search with {@code conditions} (none: clears it), joined by AND or
+     * OR, as the history entry {@code historyId} or a new search (null); returns it as it then
+     * stands. A condition that does not read throws {@link IllegalArgumentException}.
+     */
+    Search setSearch(List<tricatch.oehostsapp.store.Settings.SearchCondition> conditions, boolean all, String historyId);
+
     /** Thrown when the event thread does not answer in time. */
     final class Unavailable extends RuntimeException {
         private static final long serialVersionUID = 1L;

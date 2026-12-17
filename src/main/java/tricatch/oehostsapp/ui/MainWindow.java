@@ -507,6 +507,20 @@ public final class MainWindow {
         }
 
         @Override
+        public tricatch.oehostsapp.mcp.AppControl.Search search() {
+            return tricatch.oehostsapp.mcp.AppControl.onEventThread(() -> monitor.searchState());
+        }
+
+        @Override
+        public tricatch.oehostsapp.mcp.AppControl.Search setSearch(
+                List<tricatch.oehostsapp.store.Settings.SearchCondition> conditions, boolean all, String historyId) {
+            return tricatch.oehostsapp.mcp.AppControl.onEventThread(() -> {
+                monitor.setSearch(conditions, all, historyId);
+                return monitor.searchState();
+            });
+        }
+
+        @Override
         public void clearTraffic() {
             tricatch.oehostsapp.mcp.AppControl.onEventThread(() -> {
                 monitor.clearRows();
@@ -558,7 +572,8 @@ public final class MainWindow {
 
     private JComponent navbar() {
         // West: the tabs; east: the gear; the current screen's actions sit in the middle of the
-        // whole bar (not of the space left between the two sides).
+        // whole bar (not of the space left between the two sides). When they are too wide for that,
+        // they move toward the side with room, and narrow down to the space between the two sides.
         JPanel bar = new JPanel(null) {
             @Override
             public void doLayout() {
@@ -568,8 +583,10 @@ public final class MainWindow {
                 int ww = west.getPreferredSize().width, ew = east.getPreferredSize().width;
                 west.setBounds(in.left, in.top, ww, h);
                 east.setBounds(getWidth() - in.right - ew, in.top, ew, h);
-                int mw = Math.min(mid.getPreferredSize().width, Math.max(0, getWidth() - 2 * Math.max(in.left + ww, in.right + ew)));
-                mid.setBounds((getWidth() - mw) / 2, in.top, mw, h);
+                int lo = in.left + ww, hi = getWidth() - in.right - ew;
+                int mw = Math.min(mid.getPreferredSize().width, Math.max(0, hi - lo));
+                int x = Math.max(lo, Math.min((getWidth() - mw) / 2, hi - mw));
+                mid.setBounds(x, in.top, mw, h);
             }
         };
         navBar = bar;
@@ -615,7 +632,12 @@ public final class MainWindow {
             }
         };
         p.setOpaque(false);
-        p.add(c);
+        // Given less than it asks for (the Network tab's actions in a narrow window), the child
+        // takes the whole width, so its own layout decides what narrows.
+        GridBagConstraints g = new GridBagConstraints();
+        g.fill = GridBagConstraints.HORIZONTAL;
+        g.weightx = 1;
+        p.add(c, g);
         return p;
     }
 
