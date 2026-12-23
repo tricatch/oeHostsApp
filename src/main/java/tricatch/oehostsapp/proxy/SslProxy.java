@@ -29,7 +29,8 @@ import java.util.function.BooleanSupplier;
  *
  * The proxy service only changes where a tunnel ends ({@link #connect}); oe-proxy ends the TLS with
  * a certificate of the app's CA and, for a domain without a vhost, asks {@link #route} where to go.
- * Both answer from the same stored list. A vhost of the domain wins over the hosts profiles.
+ * Both answer from the same stored list. A vhost of a selected domain is served only while the hosts
+ * profiles point the domain at this PC ({@link ServedVhosts}).
  *
  * <p>It also keeps the domains that lately went through the proxy service (in memory only), which
  * the settings page offers for selection: a tunnel leaves no other trace.

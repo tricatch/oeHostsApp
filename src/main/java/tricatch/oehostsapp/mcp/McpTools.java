@@ -7,6 +7,7 @@ import tricatch.oehostsapp.proxy.ForwardProxy;
 import tricatch.oehostsapp.proxy.NewRewriteRule;
 import tricatch.oehostsapp.proxy.ProxyMonitor;
 import tricatch.oehostsapp.proxy.ProxyRuntime;
+import tricatch.oehostsapp.proxy.ServedVhosts;
 import tricatch.oehostsapp.proxy.SslProxy;
 import tricatch.oehostsapp.proxy.Vhosts;
 import tricatch.oehostsapp.store.Settings;
@@ -33,7 +34,7 @@ import java.util.function.Function;
 
 /**
  * The MCP server's tools. They read the hosts profiles and vhosts as stored, what is in force
- * (through {@link HostsRules#merge} and {@link Vhosts#served}, the same merge the proxy and the
+ * (through {@link HostsRules#merge} and {@link ServedVhosts}, the same merge the proxy and the
  * Chrome launcher use), the state of the proxies, the settings, and, only while
  * {@code settings.mcp.traffic} is on, what the Network tab captured ({@link Traffic}), with cookies,
  * credentials and secret-named values replaced by {@link Redactor} tags. No secret of the app (the
@@ -111,7 +112,9 @@ final class McpTools {
                 schema("id", "The vhost id from list_vhosts."), a -> item(Kind.VHOSTS, id(a)));
         add("get_served_vhosts", "Routes the reverse proxy serves",
                 "Returns the YAML the embedded reverse proxy serves: the selected virtual hosts merged in order "
-                        + "(the first entry per domain winning), placeholders resolved.",
+                        + "(the first entry per domain winning), placeholders resolved. leftOutDomains are domains of selected "
+                        + "virtual hosts that are not served: the SSL proxy decrypts them and no selected oeHosts profile "
+                        + "points them at this PC, so they go to their real server.",
                 schema(), a -> servedVhosts());
         add("get_proxy_status", "Proxy status",
                 "Returns the state of the embedded reverse proxy (HTTPS, port 443), the proxy service (HTTP proxy for "
@@ -464,15 +467,17 @@ final class McpTools {
 
     private JsonNode servedVhosts() {
         List<Store.Item> sel;
-        List<String> contents;
+        ServedVhosts served;
         synchronized (store) {
             sel = store.selected(Kind.VHOSTS);
-            contents = sel.stream().map(i -> i.content).toList();
+            served = ServedVhosts.of(store);
         }
         ObjectNode out = JSON.objectNode();
         ArrayNode selected = out.putArray("selectedVhosts");
         sel.forEach(i -> selected.add(i.name));
-        out.put("yaml", Vhosts.served(contents));
+        out.put("yaml", served.yaml());
+        ArrayNode leftOut = out.putArray("leftOutDomains");
+        served.leftOut().forEach(leftOut::add);
         return out;
     }
 
@@ -745,7 +750,6 @@ final class McpTools {
             store.addItems(kind, List.of(new Store.NewItem(folder, name, content)));
             return itemResult(kind, list.get(list.size() - 1));
         });
-        if (kind == Kind.VHOSTS) ProxyRuntime.reload();
         return out;
     }
 
@@ -761,7 +765,6 @@ final class McpTools {
             if (name != null && !name.equals(i.name)) i = store.rename(kind, id, name);
             return itemResult(kind, i);
         });
-        if (kind == Kind.VHOSTS) ProxyRuntime.reload();
         return out;
     }
 
@@ -772,7 +775,6 @@ final class McpTools {
             store.delete(kind, id);
             return null;
         });
-        if (kind == Kind.VHOSTS) ProxyRuntime.reload();
         return done("Deleted " + id + ".");
     }
 
@@ -785,7 +787,6 @@ final class McpTools {
             if (i.selected != on) i = store.toggleSelected(kind, id);
             return itemResult(kind, i);
         });
-        if (kind == Kind.VHOSTS) ProxyRuntime.reload();
         return out;
     }
 
