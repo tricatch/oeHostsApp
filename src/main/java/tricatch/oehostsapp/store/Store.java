@@ -1,5 +1,7 @@
 package tricatch.oehostsapp.store;
 
+import tricatch.oehostsapp.Listeners;
+
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -156,6 +158,7 @@ public final class Store {
     public final Data data;
     /** Counts saves, so readers can cache what they derive from the data. */
     private volatile long revision;
+    private final Listeners saved = new Listeners();
 
     private Store(Path path, Data data) {
         this.path = path;
@@ -201,6 +204,11 @@ public final class Store {
         return revision;
     }
 
+    /** Runs {@code r} after every {@link #save}, on its thread and mostly with the store locked: be quick. */
+    public Listeners.Subscription onSave(Runnable r) {
+        return saved.add(r);
+    }
+
     public void save() {
         try {
             Files.createDirectories(path.toAbsolutePath().getParent());
@@ -214,6 +222,7 @@ public final class Store {
         } catch (IOException e) {
             throw new StoreException("io", e.getMessage());
         }
+        saved.fire();
     }
 
     // ── Lists ─────────────────────────────────────────────────

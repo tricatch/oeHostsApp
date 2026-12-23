@@ -196,6 +196,11 @@ public final class Vhosts {
      * placeholders are left as they are. Empty when there is nothing to serve.
      */
     public static String merge(List<String> contents) {
+        return merge(contents, Set.of());
+    }
+
+    /** {@link #merge(List)} without the entries for the domains {@code except} (lower case). */
+    private static String merge(List<String> contents, Set<String> except) {
         ArrayNode all = JsonNodeFactory.instance.arrayNode();
         Set<String> seen = new HashSet<>();
         for (String c : contents) {
@@ -206,6 +211,7 @@ public final class Vhosts {
                 for (JsonNode e : parsed.get("virtual")) {
                     String d = e.path("domain").isTextual() ? e.path("domain").asText() : null;
                     if (d != null && !d.isEmpty() && !seen.add(d)) continue;
+                    if (d != null && except.contains(d.toLowerCase(Locale.ROOT))) continue;
                     all.add(e);
                 }
             } catch (JsonProcessingException ignored) {
@@ -237,8 +243,11 @@ public final class Vhosts {
         return out;
     }
 
-    /** {@link #merge} with oeHub's placeholders filled in: what the proxy serves. */
-    public static String served(List<String> contents) {
-        return HostsRules.resolvePlaceholders(merge(contents));
+    /**
+     * {@link #merge} with oeHub's placeholders filled in, without the domains {@code except} (lower
+     * case). What the proxy serves is {@link ServedVhosts}, which decides those domains.
+     */
+    static String served(List<String> contents, Set<String> except) {
+        return HostsRules.resolvePlaceholders(merge(contents, except));
     }
 }

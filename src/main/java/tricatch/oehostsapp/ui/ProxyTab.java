@@ -1,6 +1,7 @@
 package tricatch.oehostsapp.ui;
 
 import tricatch.oehostsapp.proxy.ProxyRuntime;
+import tricatch.oehostsapp.proxy.ServedVhosts;
 import tricatch.oehostsapp.proxy.Vhosts;
 import tricatch.oehostsapp.store.Store;
 
@@ -13,7 +14,8 @@ import java.util.List;
 /**
  * The oeProxy screen, laid out like proxy.html: vhost sidebar, YAML editor with the schema check
  * of the web page ({@link Vhosts#problems}), and the routes the embedded proxy serves: the merged
- * YAML of the selected vhosts with oeHub's placeholders filled in ({@link Vhosts#served}).
+ * YAML of the selected vhosts with oeHub's placeholders filled in ({@link ServedVhosts}), and above
+ * it the domains left out because the SSL proxy takes them.
  */
 @SuppressWarnings("serial") // a Swing component, never serialized
 public final class ProxyTab extends JPanel {
@@ -21,6 +23,8 @@ public final class ProxyTab extends JPanel {
     private final AppContext ctx;
     private final ItemPanel items;
     private final CodeEditor merged = new CodeEditor(SyntaxConstants.SYNTAX_STYLE_YAML);
+    /** The domains of the selected vhosts that are not served; hidden while there is none. */
+    private final JTextArea leftOut = new JTextArea();
     private final JPanel mergedCards = new JPanel(new CardLayout());
     private final JButton btnSaveMerged;
     private final JLabel routesTitle;
@@ -42,8 +46,6 @@ public final class ProxyTab extends JPanel {
 
                     @Override
                     public void changed() {
-                        // The proxy reads the selected vhosts from the store; drop its cached routes.
-                        ProxyRuntime.reload();
                         showMerged();
                     }
 
@@ -81,7 +83,18 @@ public final class ProxyTab extends JPanel {
         JLabel empty = new JLabel(ctx.m("proxy.config.empty"), SwingConstants.CENTER);
         empty.setForeground(Ui.MUTED);
         mergedCards.setBackground(Color.WHITE);
-        mergedCards.add(merged.scroll, "merged");
+        leftOut.setEditable(false);
+        leftOut.setFocusable(false);
+        leftOut.setLineWrap(true);
+        leftOut.setWrapStyleWord(true);
+        leftOut.setFont(Ui.font(Font.PLAIN, 12f));
+        leftOut.setBackground(Ui.WARN_BG);
+        leftOut.setForeground(Ui.WARN_TEXT);
+        leftOut.setBorder(Ui.pad(8, 14, 8, 14));
+        JPanel routes = new JPanel(new BorderLayout());
+        routes.add(leftOut, BorderLayout.NORTH);
+        routes.add(merged.scroll, BorderLayout.CENTER);
+        mergedCards.add(routes, "merged");
         mergedCards.add(empty, "empty");
         p.add(mergedCards, BorderLayout.CENTER);
 
@@ -89,6 +102,8 @@ public final class ProxyTab extends JPanel {
         meta.add(proxyStatus, BorderLayout.WEST);
         p.add(meta, BorderLayout.SOUTH);
         ctx.listen(ProxyRuntime::onChange, this::showProxyStatus);
+        // The hosts profiles and the SSL proxy decide too, and both change on other screens.
+        ctx.listen(ProxyRuntime::onRoutesChange, this::showMerged);
         showProxyStatus();
         return p;
     }
@@ -133,7 +148,10 @@ public final class ProxyTab extends JPanel {
         ((CardLayout) mergedCards.getLayout()).show(mergedCards, has ? "merged" : "empty");
         routesTitle.setForeground(has ? new Color(0xe53e3e) : Ui.MUTED);
         btnSaveMerged.setEnabled(sel.size() >= 2);
-        merged.setText(Vhosts.served(sel.stream().map(i -> i.content).toList()));
+        ServedVhosts served = ServedVhosts.of(ctx.rawStore());
+        leftOut.setVisible(!served.leftOut().isEmpty());
+        leftOut.setText(ctx.m("app.proxy.left.out", String.join(", ", served.leftOut())));
+        merged.setText(served.yaml());
     }
 
     /** Stores the selected vhosts merged (placeholders kept) as a new vhost. */

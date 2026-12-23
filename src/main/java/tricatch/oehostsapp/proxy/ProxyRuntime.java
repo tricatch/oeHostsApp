@@ -29,18 +29,19 @@ import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * The oe-proxy reverse proxy, embedded in this process the way oeHub embeds it (oeHub's
  * {@code ReverseProxySettings.init} + {@code ReverseProxyServer.startSslPassServer}): it starts
- * with the app and serves the merged YAML of the selected vhosts ({@link Vhosts#served}) on https
+ * with the app and serves the merged YAML of the selected vhosts ({@link ServedVhosts}) on https
  * port 443.
  *
  * <p>Single owner: every request resolves to {@link #OWNER} through {@code setDefaultOwner}. This
  * app never names an identifier header ({@code setIdentifierHeaderName}), so the library reads none
  * and oeHub's oeOID extension header {@code X-OeHub-Oid} is ignored. The routes are read lazily
- * through the {@code VirtualHostsLoader} SPI; {@link #reload} drops the cached table after an edit
- * and the next request reads the store again.
+ * through the {@code VirtualHostsLoader} SPI; {@link #watch} drops the cached table when a save
+ * changed what the routes depend on, and the next request reads the store again.
  *
  * <p>Starts and restarts run one after another on a thread of their own, so a slow CA generation
  * never holds up the window and two restarts never overlap.
@@ -55,6 +56,7 @@ public final class ProxyRuntime {
     private static final Logger log = LoggerFactory.getLogger(ProxyRuntime.class);
     private static final ObjectMapper YAML = new ObjectMapper(new YAMLFactory());
     private static final Listeners listeners = new Listeners();
+    private static final Listeners routeListeners = new Listeners();
     private static final ExecutorService worker = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "oe-proxy-start");
         t.setDaemon(true);
@@ -97,6 +99,11 @@ public final class ProxyRuntime {
         return listeners.add(r);
     }
 
+    /** {@code r} runs (on the thread of the change) whenever the routes may have changed; be quick. */
+    public static Listeners.Subscription onRoutesChange(Runnable r) {
+        return routeListeners.add(r);
+    }
+
     /** Folder of the CA files ({@code <data>/root-ca}); null before {@link #start}. */
     public static Path caDir() {
         Path d = dataDir;
@@ -113,6 +120,7 @@ public final class ProxyRuntime {
     public static void start(Path dataDir, Store store) {
         ProxyRuntime.dataDir = dataDir;
         ProxyRuntime.store = store;
+        watch(store);
         worker.execute(ProxyRuntime::run);
     }
 
@@ -137,11 +145,21 @@ public final class ProxyRuntime {
         });
     }
 
-    /** Drops the cached routes; the next request reloads them from the store. */
-    public static void reload() {
-        log.info("routes changed; reloading on the next request");
-        noRoutesLogged = false;
-        ReverseProxyServer.invalidateVirtualHosts(OWNER);
+    /**
+     * Drops the cached routes whenever a save changed something they depend on (the selected vhosts
+     * or hosts profiles, the SSL proxy's settings); the next request reloads them from the store.
+     * Every way to change those saves the store, so no caller has to ask for a reload.
+     */
+    static Listeners.Subscription watch(Store store) {
+        AtomicReference<ServedVhosts.Inputs> last = new AtomicReference<>(ServedVhosts.Inputs.of(store));
+        return store.onSave(() -> {
+            ServedVhosts.Inputs now = ServedVhosts.Inputs.of(store);
+            if (now.equals(last.getAndSet(now))) return;
+            log.info("routes changed; reloading on the next request");
+            noRoutesLogged = false;
+            ReverseProxyServer.invalidateVirtualHosts(OWNER);
+            routeListeners.fire();
+        });
     }
 
     private static void run() {
@@ -201,11 +219,16 @@ public final class ProxyRuntime {
         return new String[]{Network.LOOPBACK, b};
     }
 
-    /** The merged YAML of the selected vhosts, placeholders filled in; null when none is selected. */
+    /** The YAML of {@link ServedVhosts}; null when there is nothing to serve. */
     static String loadVirtualHosts(Store store) {
-        String yaml = servedYaml(store);
+        ServedVhosts served = ServedVhosts.of(store);
+        String yaml = served.yaml().isBlank() ? null : served.yaml();
+        if (!served.leftOut().isEmpty() && !noRoutesLogged) {
+            log.info("vhosts left out (SSL proxy domains no selected hosts profile points at this PC): {}",
+                    String.join(", ", served.leftOut()));
+        }
         if (yaml == null) {
-            if (!noRoutesLogged) log.info("routes loaded: none (no vhost is switched on in the oeProxy list)");
+            if (!noRoutesLogged) log.info("routes loaded: none (no vhost to serve in the oeProxy list)");
             noRoutesLogged = true;
         } else {
             noRoutesLogged = false;
@@ -215,11 +238,7 @@ public final class ProxyRuntime {
     }
 
     private static String servedYaml(Store store) {
-        List<String> contents;
-        synchronized (store) {
-            contents = store.selectedContents(Store.Kind.VHOSTS);
-        }
-        String yaml = Vhosts.served(contents);
+        String yaml = ServedVhosts.of(store).yaml();
         return yaml.isBlank() ? null : yaml;
     }
 

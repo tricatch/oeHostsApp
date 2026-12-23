@@ -3,6 +3,7 @@ package tricatch.oehostsapp.proxy;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -91,7 +92,7 @@ class VhostsTest {
         assertTrue(merged.contains("${LOCAL_SVR}"), merged);
         assertFalse(merged.contains("other"), merged);
         assertTrue(merged.contains("b.test"), merged);
-        assertTrue(Vhosts.served(List.of(A)).contains("http://127.0.0.1:8080"));
+        assertTrue(Vhosts.served(List.of(A), Set.of()).contains("http://127.0.0.1:8080"));
         assertEquals("", Vhosts.merge(List.of()));
     }
 
