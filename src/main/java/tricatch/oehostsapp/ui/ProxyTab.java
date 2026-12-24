@@ -91,6 +91,7 @@ public final class ProxyTab extends JPanel {
         leftOut.setBackground(Ui.WARN_BG);
         leftOut.setForeground(Ui.WARN_TEXT);
         leftOut.setBorder(Ui.pad(8, 14, 8, 14));
+        leftOut.setToolTipText(ctx.m("app.proxy.left.out.tooltip"));
         JPanel routes = new JPanel(new BorderLayout());
         routes.add(leftOut, BorderLayout.NORTH);
         routes.add(merged.scroll, BorderLayout.CENTER);
