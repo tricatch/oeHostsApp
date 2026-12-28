@@ -31,9 +31,11 @@ final class LicensesPage {
      * ({@link BuildInfo}), so they are the ones actually shipped.
      */
     static final List<Lib> LIBS = List.of(
+            lib("aircompressor", "https://github.com/airlift/aircompressor", "io.airlift:aircompressor", "Apache 2.0", APACHE),
             lib("Apache Commons Lang", "https://commons.apache.org/proper/commons-lang/", "org.apache.commons:commons-lang3", "Apache 2.0", APACHE),
             lib("Ant-Style Path Matcher", "https://github.com/azagniotov/ant-style-path-matcher", "io.github.azagniotov:ant-style-path-matcher", "MIT", MIT),
             lib("Bouncy Castle", "https://www.bouncycastle.org", "org.bouncycastle:bcprov-jdk18on", "MIT", MIT),
+            lib("Brotli", "https://github.com/google/brotli", "org.brotli:dec", "MIT", MIT),
             lib("Caffeine", "https://github.com/ben-manes/caffeine", "com.github.ben-manes.caffeine:caffeine", "Apache 2.0", APACHE),
             lib("Checker Framework Qualifiers", "https://checkerframework.org", "org.checkerframework:checker-qual", "MIT", MIT),
             lib("Error Prone Annotations", "https://errorprone.info", "com.google.errorprone:error_prone_annotations", "Apache 2.0", APACHE),
@@ -51,6 +53,7 @@ final class LicensesPage {
             lib("RSyntaxTextArea", "https://github.com/bobbylight/RSyntaxTextArea", "com.fifesoft:rsyntaxtextarea", "BSD 3-Clause", BSD),
             lib("SLF4J", "https://www.slf4j.org", "org.slf4j:slf4j-api", "MIT", MIT),
             lib("SnakeYAML", "https://bitbucket.org/snakeyaml/snakeyaml", "org.yaml:snakeyaml", "Apache 2.0", APACHE),
+            lib("TwelveMonkeys ImageIO", "https://github.com/haraldk/TwelveMonkeys", "com.twelvemonkeys.imageio:imageio-webp", "BSD 3-Clause", BSD),
             lib("ZXing", "https://github.com/zxing/zxing", "com.google.zxing:core", "Apache 2.0", APACHE));
 
     /** Name (a link to the homepage) / version / license badge rows. */

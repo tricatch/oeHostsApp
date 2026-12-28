@@ -24,17 +24,24 @@ final class ItemFiles {
 
     /** Asks where to save {@code text} as {@code <name>.<ext>}; returns false if writing failed. */
     static boolean save(Component parent, String name, String ext, String text) {
-        JFileChooser fc = chooser(ext);
-        fc.setSelectedFile(new File(name.replaceAll("[\\\\/:*?\"<>|]", "_") + "." + ext));
-        if (fc.showSaveDialog(parent) != JFileChooser.APPROVE_OPTION) return true;
-        File f = fc.getSelectedFile();
-        if (!f.getName().toLowerCase().endsWith("." + ext)) f = new File(f.getPath() + "." + ext);
+        Path f = target(parent, name, ext);
+        if (f == null) return true;
         try {
-            Files.writeString(f.toPath(), text, StandardCharsets.UTF_8);
+            Files.writeString(f, text, StandardCharsets.UTF_8);
             return true;
         } catch (IOException e) {
             return false;
         }
+    }
+
+    /** Asks where to save {@code <name>.<ext>}; null if cancelled. */
+    static Path target(Component parent, String name, String ext) {
+        JFileChooser fc = chooser(ext);
+        fc.setSelectedFile(new File(name.replaceAll("[\\\\/:*?\"<>|]", "_") + "." + ext));
+        if (fc.showSaveDialog(parent) != JFileChooser.APPROVE_OPTION) return null;
+        File f = fc.getSelectedFile();
+        if (!f.getName().toLowerCase().endsWith("." + ext)) f = new File(f.getPath() + "." + ext);
+        return f.toPath();
     }
 
     /** Asks for one or more {@code .<ext>} files; returns them read, empty if cancelled. Throws if a file cannot be read. */

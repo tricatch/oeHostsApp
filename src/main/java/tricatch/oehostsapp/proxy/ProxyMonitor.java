@@ -7,6 +7,9 @@ import tricatch.oe.proxy.event.HttpEventManager;
 import tricatch.oe.proxy.event.HttpEventType;
 import tricatch.oe.proxy.http.io.HeaderLines;
 
+import io.airlift.compress.zstd.ZstdInputStream;
+import org.brotli.dec.BrotliInputStream;
+
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -19,6 +22,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.function.Consumer;
+import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.Inflater;
 import java.util.zip.InflaterInputStream;
@@ -43,6 +47,8 @@ public final class ProxyMonitor implements HttpEventConsumer {
                         Integer opcode, String wsDirection, List<String> rules, String note, boolean mocked) {}
 
     private static final int MAX_DECODED_BYTES = 8 * 1024 * 1024;
+    private static final Pattern TOO_LARGE_NOTICE =
+            Pattern.compile("(?:Request|Response) body exceeds \\d+MB and is not supported for display\\.");
 
     private final Consumer<Event> sink;
     private volatile boolean subscribed;
@@ -107,30 +113,52 @@ public final class ProxyMonitor implements HttpEventConsumer {
     }
 
     /**
-     * A body as text for display: decompressed (gzip/deflate) and decoded with its charset, or
+     * A body as text for display: decompressed ({@link #decoded}) and decoded with its charset, or
      * null when it is not text (the caller shows its size instead).
      */
     public static String bodyText(byte[] body, List<String> headers) {
         if (body == null || body.length == 0) return null;
-        String enc = header(headers, "Content-Encoding");
-        enc = enc == null ? "" : enc.toLowerCase(Locale.ROOT);
-        byte[] data = body;
-        if (!enc.isEmpty() && !"identity".equals(enc)) {
-            if (enc.contains("gzip")) data = inflate(body, true, false);
-            else if (enc.contains("deflate")) {
-                data = inflate(body, false, false);
-                if (data == null) data = inflate(body, false, true); // some servers send raw deflate
-            } else return null;
-            if (data == null) return null;
-        }
+        byte[] data = decoded(body, headers);
+        if (data == null) return null;
         String type = header(headers, "Content-Type");
         if (!isText(type, data)) return null;
         return new String(data, charsetOf(type));
     }
 
-    private static byte[] inflate(byte[] body, boolean gzip, boolean raw) {
-        try (InputStream in = gzip ? new GZIPInputStream(new ByteArrayInputStream(body))
-                : new InflaterInputStream(new ByteArrayInputStream(body), new Inflater(raw))) {
+    /**
+     * A body without its {@code Content-Encoding} (gzip, deflate, br, zstd; several are undone from
+     * the last), or null when it cannot be undone or grows beyond {@link #MAX_DECODED_BYTES}.
+     */
+    public static byte[] decoded(byte[] body, List<String> headers) {
+        String enc = header(headers, "Content-Encoding");
+        if (enc == null) return body;
+        byte[] data = body;
+        String[] codings = enc.toLowerCase(Locale.ROOT).split(",");
+        for (int i = codings.length - 1; i >= 0 && data != null; i--) {
+            byte[] from = data;
+            data = switch (codings[i].strip()) {
+                case "", "identity" -> from;
+                case "gzip", "x-gzip" -> read(() -> new GZIPInputStream(new ByteArrayInputStream(from)));
+                case "deflate" -> {
+                    byte[] out = read(() -> new InflaterInputStream(new ByteArrayInputStream(from)));
+                    // Some servers send raw deflate.
+                    yield out != null ? out
+                            : read(() -> new InflaterInputStream(new ByteArrayInputStream(from), new Inflater(true)));
+                }
+                case "br" -> read(() -> new BrotliInputStream(new ByteArrayInputStream(from)));
+                case "zstd" -> read(() -> new ZstdInputStream(new ByteArrayInputStream(from)));
+                default -> null;
+            };
+        }
+        return data;
+    }
+
+    private interface Opener {
+        InputStream open() throws IOException;
+    }
+
+    private static byte[] read(Opener opener) {
+        try (InputStream in = opener.open()) {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             byte[] buf = new byte[8192];
             for (int n; (n = in.read(buf)) != -1; ) {
@@ -141,6 +169,15 @@ public final class ProxyMonitor implements HttpEventConsumer {
         } catch (IOException | RuntimeException e) {
             return null;
         }
+    }
+
+    /**
+     * Whether {@code body} is the sentence oe-proxy reports in place of a body over its limit
+     * ({@code MonitorBodyCollector}): it is not what was sent, so it must not be used as a body.
+     */
+    public static boolean isTooLargeNotice(byte[] body) {
+        if (body == null || body.length > 100) return false;
+        return TOO_LARGE_NOTICE.matcher(new String(body, StandardCharsets.UTF_8)).matches();
     }
 
     private static Charset charsetOf(String contentType) {
