@@ -308,7 +308,13 @@ final class RewriteWizard {
      */
     private void fitToForm() {
         int h = form.getPreferredSize().height;
-        if (h == formHeight) return;
+        if (h == formHeight) {
+            // Measuring an invalid form leaves its sizes cached in the BoxLayouts, and a row added before
+            // the next layout would not clear them (Swing stops at an ancestor that is already invalid):
+            // the row stayed hidden. Laid out now, the next change reaches every ancestor again.
+            form.validate();
+            return;
+        }
         formHeight = h;
         if (!dialog.isShowing()) return; // sized by showCentered the first time
         int width = dialog.getWidth();
