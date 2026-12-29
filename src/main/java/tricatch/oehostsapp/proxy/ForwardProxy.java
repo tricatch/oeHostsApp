@@ -22,6 +22,8 @@ import io.netty.handler.codec.http.HttpRequest;
 import io.netty.handler.codec.http.HttpResponse;
 import io.netty.handler.codec.http.HttpResponseStatus;
 import io.netty.handler.codec.http.HttpVersion;
+import org.littleshoot.proxy.ChainedProxy;
+import org.littleshoot.proxy.ChainedProxyAdapter;
 import org.littleshoot.proxy.HttpFilters;
 import org.littleshoot.proxy.HttpFiltersAdapter;
 import org.littleshoot.proxy.HttpFiltersSourceAdapter;
@@ -40,6 +42,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -50,7 +53,8 @@ import java.util.concurrent.ConcurrentHashMap;
  *   <li>proxies: Chrome (the launcher's {@code --proxy-server}) and phones whose Wi-Fi proxy is
  *   this PC. A host listed in the selected oeHosts profiles is connected to the IP recorded there
  *   ({@link HostsRules#active}); every other host resolves through normal DNS, or only through
- *   the development DNS server while the launcher turns it on ({@link DevDns}). A CONNECT to a
+ *   the development DNS server while the launcher turns it on ({@link DevDns}), or is left to an
+ *   external proxy when the settings name one ({@link ExternalProxy}). A CONNECT to a
  *   domain selected for the SSL proxy ends at the embedded reverse proxy instead ({@link SslProxy}).</li>
  *   <li>answers requests addressed to itself with {@link ShareServer}'s pages: the shared profiles,
  *   {@code /active-hosts} and the phone setup page. A request is addressed to itself when it names
@@ -123,6 +127,7 @@ public final class ForwardProxy {
         ClientAccess.setRevoker(ForwardProxy::closeConnections);
         SslProxy.attach(s);
         DevDns.attach(s);
+        ExternalProxy.attach(s);
         int p;
         synchronized (s) {
             p = s.data.settings.fwdproxy.port;
@@ -136,6 +141,7 @@ public final class ForwardProxy {
                     .withIdleConnectionTimeout(IDLE_TIMEOUT)
                     .withFiltersSource(FILTERS)
                     .withServerResolver(ForwardProxy::resolve)
+                    .withChainProxyManager((req, chain, client) -> chain(req, chain))
                     .start();
             log.info("proxy service listening on {}:{}", Network.ALL, p);
             set(State.RUNNING, null);
@@ -162,6 +168,42 @@ public final class ForwardProxy {
         }
         server = null;
         set(State.STOPPED, null);
+    }
+
+    /**
+     * Whether a new server connection goes through the external proxy. Asked for every connection,
+     * and the queue has to get an entry either way: an empty one makes LittleProxy answer 502. The
+     * external proxy is its only entry, so when it fails the request fails.
+     */
+    private static void chain(HttpRequest req, Queue<ChainedProxy> chain) {
+        boolean connect = req.method() == HttpMethod.CONNECT;
+        InetSocketAddress proxy = ExternalProxy.forHost(hostOf(req));
+        // A decrypted domain's tunnel ends at the reverse proxy; its route then names the external proxy.
+        if (proxy == null || connect && SslProxy.connect(req.uri()) != null) {
+            chain.add(ChainedProxyAdapter.FALLBACK_TO_DIRECT_CONNECTION);
+            return;
+        }
+        chain.add(new ChainedProxyAdapter() {
+            @Override
+            public InetSocketAddress getChainedProxyAddress() {
+                return proxy;
+            }
+        });
+    }
+
+    /** The host a request to be proxied is for: a CONNECT's target, or the one in its absolute URL. */
+    private static String hostOf(HttpRequest req) {
+        String s = req.uri();
+        if (req.method() != HttpMethod.CONNECT) {
+            int scheme = s.indexOf("://");
+            if (scheme >= 0) {
+                s = s.substring(scheme + 3).split("[/?#]", 2)[0];
+            } else {
+                s = req.headers().get(HttpHeaderNames.HOST, "");
+            }
+            s = s.substring(s.lastIndexOf('@') + 1);
+        }
+        return HostPort.parse(s, 80).host();
     }
 
     /**

@@ -3,6 +3,7 @@ package tricatch.oehostsapp.mcp;
 import tricatch.oehostsapp.Messages;
 import tricatch.oehostsapp.hosts.HostsRules;
 import tricatch.oehostsapp.proxy.DevDns;
+import tricatch.oehostsapp.proxy.ExternalProxy;
 import tricatch.oehostsapp.proxy.ForwardProxy;
 import tricatch.oehostsapp.proxy.NewRewriteRule;
 import tricatch.oehostsapp.proxy.ProxyMonitor;
@@ -508,6 +509,11 @@ final class McpTools {
         ssl.put("enabled", on);
         ssl.put("decrypting", SslProxy.active());
         ssl.put("domains", domains);
+
+        ObjectNode external = out.putObject("externalProxy");
+        var through = ExternalProxy.effective().proxy();
+        external.put("enabled", through != null);
+        if (through != null) external.put("server", ExternalProxy.describe(through));
         return out;
     }
 

@@ -296,6 +296,8 @@ public final class ForwardMonitor {
         private final Connection connection;
         private final Body request = new Body(), response = new Body();
         private boolean interim;
+        /** It is known where the tunnel ends. */
+        private boolean located;
 
         private Observation(Capture capturedBy, Exchange x, Connection connection) {
             this.capturedBy = capturedBy;
@@ -382,12 +384,17 @@ public final class ForwardMonitor {
 
         synchronized void resolved(InetSocketAddress address) {
             if (!x.tunnel) return;
+            located = true;
             x.endsAtReverseProxy = SslProxy.endsAtReverseProxy(address);
             if (!x.endsAtReverseProxy) report();
         }
 
         synchronized void connected() {
             x.failure = null;
+            if (!x.tunnel || located) return;
+            // Through the external proxy: nothing was resolved here, and it never ends at the reverse proxy.
+            located = true;
+            report();
         }
 
         synchronized void failed(Failure why) {

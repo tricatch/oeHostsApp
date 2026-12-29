@@ -645,7 +645,7 @@ public final class Store {
     /**
      * Replaces the chosen parts (see {@link #exportParts}) with those of a backup's {@code data.json},
      * and saves. The SSL proxy's and the MCP server's switches stay as they are here: decryption and
-     * access for AI tools are decided at this PC, not by a file.
+     * access for AI tools are decided at this PC, not by a file. So is the external proxy, address included.
      */
     public void restoreParts(JsonNode json, boolean hosts, boolean vhosts, boolean settings) throws IOException {
         Data from = parse(json);
@@ -662,6 +662,8 @@ public final class Store {
         if (settings) {
             from.settings.sslProxy.enabled = data.settings.sslProxy.enabled;
             from.settings.rewrite.enabled = data.settings.rewrite.enabled; // nor Rewrite
+            // Which way this PC gets out depends on its network, and a file must not redirect its traffic.
+            from.settings.externalProxy = data.settings.externalProxy;
             from.settings.mcp.enabled = data.settings.mcp.enabled;
             from.settings.mcp.traffic = data.settings.mcp.traffic;
             data.settings = from.settings;

@@ -67,6 +67,7 @@ public final class SettingsTab extends JPanel {
         folders.add(new Folder("app.settings.folder.general", List.of(
                 new Page("lang", "app.settings.lang.title", this::langPage),
                 new Page("fwd", "app.settings.fwdproxy.title", () -> new ForwardProxyPage(this).build()),
+                new Page("external", "app.settings.external.title", () -> new ExternalProxyPage(this).build()),
                 new Page("mcp", "app.settings.mcp.title", () -> new McpPage(this).build()),
                 new Page("import", "app.settings.import.title", () -> new DataPage(this).buildImport()),
                 new Page("export", "app.settings.export.title", () -> new DataPage(this).buildExport()))));

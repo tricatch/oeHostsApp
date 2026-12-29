@@ -54,6 +54,16 @@ public final class Settings {
     }
 
     /**
+     * The proxy the app's own proxies connect through: its switch, {@code host:port} and what is
+     * connected to directly all the same, as typed ({@code proxy.ExternalProxy}).
+     */
+    public static class ExternalProxy {
+        public boolean enabled;
+        public String server = "";
+        public String bypass = "";
+    }
+
+    /**
      * The Network tab's Rewrite: its switch and the rules as typed (oe-proxy's {@code RewriteRules}
      * YAML), put in force by {@code proxy.Rewrite}.
      */
@@ -218,6 +228,7 @@ public final class Settings {
     public ForwardProxy fwdproxy = new ForwardProxy();
     public ReverseProxy reverseProxy = new ReverseProxy();
     public SslProxy sslProxy = new SslProxy();
+    public ExternalProxy externalProxy = new ExternalProxy();
     public Rewrite rewrite = new Rewrite();
     public Mcp mcp = new Mcp();
     public PresetList userAgentPresets = new PresetList();
@@ -247,6 +258,9 @@ public final class Settings {
         if (reverseProxy == null) reverseProxy = new ReverseProxy();
         if (sslProxy == null) sslProxy = new SslProxy();
         if (sslProxy.domains == null) sslProxy.domains = "";
+        if (externalProxy == null) externalProxy = new ExternalProxy();
+        if (externalProxy.server == null) externalProxy.server = "";
+        if (externalProxy.bypass == null) externalProxy.bypass = "";
         if (rewrite == null) rewrite = new Rewrite();
         if (rewrite.rules == null) rewrite.rules = "";
         if (mcp == null) mcp = new Mcp();

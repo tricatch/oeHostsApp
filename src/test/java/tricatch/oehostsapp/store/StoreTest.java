@@ -266,6 +266,14 @@ class StoreTest {
         assertTrue(target.data.settings.sslProxy.enabled);
         assertEquals("api.example.test", target.data.settings.sslProxy.domains);
 
+        // The external proxy stays this PC's own, address and all.
+        s.data.settings.externalProxy.enabled = true;
+        s.data.settings.externalProxy.server = "elsewhere.test:8080";
+        target.data.settings.externalProxy.server = "mine.test:3128";
+        target.restoreParts(s.exportParts(false, false, true), false, false, true);
+        assertFalse(target.data.settings.externalProxy.enabled);
+        assertEquals("mine.test:3128", target.data.settings.externalProxy.server);
+
         // The MCP server: a backup carries its port but neither its switch nor its token.
         s.data.settings.mcp.enabled = true;
         s.data.settings.mcp.port = 40123;
