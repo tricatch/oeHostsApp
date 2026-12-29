@@ -131,6 +131,8 @@ class NewRewriteRuleTest {
         assertEquals(List.of(), codes(rule(Action.HEADER, Side.RESPONSE, NewRewriteRule.RESPONSE_TEMPLATES, null, null)));
         assertEquals(List.of(), codes(rule(Action.MOCK, null, NewRewriteRule.RESPONSE_TEMPLATES, "200", null)));
         assertEquals(List.of(), codes(rule(Action.HEADER, Side.REQUEST, NewRewriteRule.REQUEST_TEMPLATES, null, null)));
+        for (var b : NewRewriteRule.RESPONSE_BUNDLES) assertEquals(List.of(), codes(rule(Action.HEADER, Side.RESPONSE, b.headers(), null, null)), b.key());
+        for (var b : NewRewriteRule.REQUEST_BUNDLES) assertEquals(List.of(), codes(rule(Action.HEADER, Side.REQUEST, b.headers(), null, null)), b.key());
     }
 
     @Test

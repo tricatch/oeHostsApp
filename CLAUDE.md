@@ -86,10 +86,15 @@ oeHostsApp is a standalone Java Swing (FlatLaf) desktop port of oeHub's oeHosts 
   - A backup never turns the switch on (`Store.restoreParts` keeps it).
 - The Network tab shows both proxies: oe-proxy's events (`ProxyMonitor`) and what passes the proxy service (`ForwardMonitor`, hooked into `ForwardProxy`'s filters). Keep these properties:
   - It only observes: never change, delay or aggregate traffic for it, copy bytes without moving a buffer's indexes, and let no exception of it reach the proxy.
-  - What the service answers itself and what `ClientAccess` refuses is never recorded. Nothing recorded is saved to disk.
+  - What the service answers itself and what `ClientAccess` refuses is never recorded. Nothing recorded is saved to disk, except the HAR file a user asks for.
   - A tunnel into the reverse proxy gets no row (its requests are the rows), unless it ended without a request seen (`DecryptedRequests`): that row is the only trace of a client that refuses the CA, do not drop it.
   - Stopping the capture stops recording and body collection in both monitors.
   - Events reach the event thread only through `MonitorTab`'s queue and timer; never `invokeLater` per event.
+- The Network tab's right-click menu works on a `proxy.Captured` (made by `MonitorTab.captured`): `Resend`, `CurlCommand`, `HarFile`. Keep these properties:
+  - `Resend` writes the request to this app's own proxies (HTTPS rows to the reverse proxy, plain HTTP rows to the proxy service), never to the server itself, so the profiles, vhosts and Rewrite rules of now apply and the capture records it. It sends the headers as received, not as rewritten. A method other than GET, HEAD and OPTIONS is asked about first. It is not offered through the MCP tools.
+  - A body that was not kept is never guessed: the item is disabled with the reason. oe-proxy reports a sentence in place of a body over 1 MB (`ProxyMonitor.isTooLargeNotice`); check it again when `MonitorBodyCollector` changes.
+  - `CurlCommand` gives curl its options through standard input for PowerShell, and for bash when something is not ASCII: curl on Windows turns arguments into the ANSI code page. Try a change in bash, Windows PowerShell 5.1 and PowerShell 7 with quotes, a trailing backslash and Korean text.
+  - `HarFile` masks nothing (the dialog says so) and is the only way captured traffic gets to disk, always by the user's own choice of file.
 - Do not put `127.0.0.1` or `localhost` in the QR URL: phone browsers send loopback addresses to the phone itself, never to the proxy.
 - The phone section at the bottom of Settings → oeProxy → CA 인증서 (모바일 기기 인증서 설치, `CaPage.mobileSection`) only downloads the CA; it configures nothing. It needs the proxy service running; the phone is asked about (`ClientAccess`) on its first request.
 - The MCP server (`mcp.McpServer`, tools in `McpTools`, JSON-RPC in `McpProtocol`) serves Claude Code over MCP's Streamable HTTP transport, hand-written on the JDK's `com.sun.net.httpserver` and Jackson (no MCP SDK dependency). Keep these properties:

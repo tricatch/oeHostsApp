@@ -1,10 +1,17 @@
 package tricatch.oehostsapp.ui;
 
+import tricatch.oehostsapp.BuildInfo;
 import tricatch.oehostsapp.Listeners;
 import tricatch.oehostsapp.mcp.Traffic;
+import tricatch.oehostsapp.proxy.Captured;
+import tricatch.oehostsapp.proxy.CurlCommand;
 import tricatch.oehostsapp.proxy.DecryptedRequests;
 import tricatch.oehostsapp.proxy.ForwardMonitor;
+import tricatch.oehostsapp.proxy.ForwardProxy;
+import tricatch.oehostsapp.proxy.HarFile;
 import tricatch.oehostsapp.proxy.ProxyMonitor;
+import tricatch.oehostsapp.proxy.ProxyRuntime;
+import tricatch.oehostsapp.proxy.Resend;
 import tricatch.oehostsapp.proxy.Rewrite;
 import tricatch.oehostsapp.proxy.SslProxy;
 import tricatch.oehostsapp.proxy.TextFilter;
@@ -61,6 +68,13 @@ public final class MonitorTab extends JPanel {
     private static final int LIVE_MS = 1000;
     /** The reverse proxy's events come from worker threads: a request may be reported just after its tunnel closed. */
     private static final int DECRYPTED_GRACE_MS = 600;
+    private static final boolean WINDOWS = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).startsWith("windows");
+    private static final String MENU_STYLE = "selectionInsets:0,6,0,6; selectionArc:6;"
+            + " selectionBackground:#dff2b8; selectionForeground:#3a6b10";
+    private static final String[] COLUMNS = {"method", "host", "path", "protocol", "start", "duration", "code", "size"};
+    /** Indexes into {@link #COLUMNS}. */
+    private static final int METHOD = 0, HOST = 1, PATH = 2, PROTOCOL = 3, START = 4, DURATION = 5, CODE = 6, SIZE = 7;
+    private static final Color AMBER = new Color(0xb8860b);
     private static final Color TUNNEL_TEXT = new Color(0x9aa0a6);
     private static final SimpleDateFormat TIME = new SimpleDateFormat("HH:mm:ss.SSS");
     /** The filter "with content only"; static, so a rebuild of the window keeps it. Not saved. */
@@ -163,6 +177,13 @@ public final class MonitorTab extends JPanel {
     private final JPanel tableCards = new JPanel(new CardLayout());
     private final JLabel emptyText = new JLabel();
     private final JTextArea[] panels = new JTextArea[TABS.length];
+    private static final int REQUEST_TAB = 2, RESPONSE_TAB = 3;
+    /** By tab, for the two body tabs only. */
+    private final JPanel[] imageCards = new JPanel[TABS.length];
+    private final JLabel[] imageInfo = new JLabel[TABS.length];
+    private final ImageView[] imageViews = new ImageView[TABS.length];
+    /** The body shown, or being decoded, as a picture. */
+    private final byte[][] imageBodies = new byte[TABS.length][];
     private final JPanel panelCards = new JPanel(new CardLayout());
     private final List<JLabel> tabButtons = new ArrayList<>();
     private JButton sortBtn, alignBtn;
@@ -235,12 +256,14 @@ public final class MonitorTab extends JPanel {
             public Component getTableCellRendererComponent(JTable t, Object v, boolean sel, boolean focus, int r, int c) {
                 super.getTableCellRendererComponent(t, v, sel, false, r, c);
                 setBorder(Ui.pad(0, 10, 0, 10));
-                setFont(c == 2 || c == 6 ? Ui.mono(12f) : t.getFont());
+                setFont(c == PATH || c == SIZE ? Ui.mono(12f) : t.getFont());
                 setForeground(r < visible.size() && visible.get(r).tunnel ? TUNNEL_TEXT : Ui.TEXT);
-                if (c == 5 && v instanceof Integer code) setForeground(code >= 500 ? Ui.DANGER : code >= 400 ? new Color(0xb8860b) : Ui.BC700);
+                if (c == CODE && v instanceof Integer code) setForeground(code >= 500 ? Ui.DANGER : code >= 400 ? AMBER : Ui.BC700);
+                // Not encrypted: the exception among the rows.
+                if (c == PROTOCOL && ("HTTP".equals(v) || "WS".equals(v))) setForeground(AMBER);
                 // A request or response Rewrite changed: marked in front of its path.
-                setIcon(c == 2 && r < visible.size() && visible.get(r).rewritten() ? Ui.icon("pencil-sparkles", 13, Ui.BC700) : null);
-                setHorizontalAlignment(c >= 4 ? RIGHT : LEFT);
+                setIcon(c == PATH && r < visible.size() && visible.get(r).rewritten() ? Ui.icon("pencil-sparkles", 13, Ui.BC700) : null);
+                setHorizontalAlignment(c >= DURATION ? RIGHT : LEFT);
                 return this;
             }
         };
@@ -248,7 +271,7 @@ public final class MonitorTab extends JPanel {
         cell.putClientProperty("html.disable", Boolean.TRUE);
         table.setDefaultRenderer(Object.class, cell);
         table.setDefaultRenderer(Integer.class, cell);
-        int[] widths = {106, 220, 454, 110, 90, 70, 90}; // the method column fits CONNECT in the smallest window
+        int[] widths = {106, 220, 370, 84, 110, 90, 70, 90}; // the method column fits CONNECT in the smallest window
         for (int i = 0; i < widths.length; i++) table.getColumnModel().getColumn(i).setPreferredWidth(Ui.px(widths[i]));
         table.getSelectionModel().addListSelectionListener(e -> {
             if (!e.getValueIsAdjusting()) populate(table.getSelectedRow());
@@ -316,9 +339,9 @@ public final class MonitorTab extends JPanel {
     }
 
     /**
-     * The right-click menu of a row: a tunnel's adds its domain to the SSL proxy; a request that
-     * passed oe-proxy makes a Rewrite rule from it; Rewrite cannot change what the proxy service
-     * relays itself, which its rows say.
+     * The right-click menu of a row: a tunnel's adds its domain to the SSL proxy; a request can be
+     * sent again, copied as curl and saved as HAR; one that passed oe-proxy makes a Rewrite rule
+     * from it, which cannot change what the proxy service relays itself (its rows say so).
      */
     private void rowMenu(java.awt.event.MouseEvent e) {
         int r = table.rowAtPoint(e.getPoint());
@@ -332,9 +355,13 @@ public final class MonitorTab extends JPanel {
             menu.add(menuItem(ctx.m("app.rewrite.menu.tunnel"), false, null));
         } else if (x.forward) {
             menu = new JPopupMenu();
+            requestItems(menu, x);
+            menu.addSeparator();
             menu.add(menuItem(ctx.m("app.rewrite.menu.forward"), false, null));
         } else {
             menu = new JPopupMenu();
+            requestItems(menu, x);
+            menu.addSeparator();
             String draftable = "-".equals(x.method) || "-".equals(x.host) ? null : x.method;
             boolean ok = draftable != null;
             menu.add(menuItem(ctx.m("app.rewrite.menu.new"), ok,
@@ -360,6 +387,107 @@ public final class MonitorTab extends JPanel {
         menu.show(table, e.getX(), e.getY());
     }
 
+    private void requestItems(JPopupMenu menu, Row r) {
+        Captured x = captured(r);
+        String why = "-".equals(r.method) || "-".equals(r.host) || r.reqHeaders.isEmpty() ? "app.monitor.menu.why.incomplete"
+                : x.webSocket() ? "app.monitor.menu.why.webSocket"
+                : x.requestMissing() == null ? null : missingKey(x.requestMissing());
+        menu.add(requestItem("app.monitor.menu.resend", "refresh-cw",
+                why == null && !recording ? "app.monitor.menu.why.stopped" : why, () -> resend(x)));
+        menu.add(curlMenu(x, why));
+        menu.addSeparator();
+        menu.add(requestItem("app.monitor.menu.har.one", "file-down", null, () -> saveHar(List.of(x))));
+        int listed = (int) visible.stream().filter(v -> !v.tunnel).count();
+        menu.add(iconItem(ctx.m("app.monitor.menu.har.list", listed), "file-down", true,
+                () -> saveHar(visible.stream().filter(v -> !v.tunnel).map(MonitorTab::captured).toList())));
+    }
+
+    /**
+     * "Copy as cURL" with the forms to choose from: the shell on Windows, where Git Bash is common as
+     * well, and for HTTPS whether curl checks the server's certificate. One form alone is a plain item.
+     */
+    private JMenuItem curlMenu(Captured x, String why) {
+        String key = "app.monitor.menu.curl";
+        if (why == null && CurlCommand.of(x, CurlCommand.Shell.BASH, null, null, true) == null) why = "app.monitor.menu.why.body";
+        if (why != null) return requestItem(key, "copy", why, null);
+        String ip = ForwardProxy.hostsIp(x.host());
+        List<JMenuItem> forms = new ArrayList<>();
+        for (CurlCommand.Shell shell : CurlCommand.Shell.values()) {
+            if (shell == CurlCommand.Shell.POWERSHELL && !WINDOWS) continue;
+            String name = shell == CurlCommand.Shell.POWERSHELL ? "PowerShell" : "bash";
+            for (boolean verify : x.https() ? new boolean[]{true, false} : new boolean[]{true}) {
+                String text = !x.https() ? name : ctx.m(verify ? "app.monitor.menu.curl.verify" : "app.monitor.menu.curl.insecure", name);
+                forms.add(iconItem(text, "copy", true, () -> {
+                    OeDialog.copy(CurlCommand.of(x, shell, ip, ProxyRuntime.caCert(), verify));
+                    ctx.toast(ctx.m("app.monitor.curl.copied"));
+                }));
+            }
+        }
+        if (forms.size() == 1) {
+            forms.get(0).setText(ctx.m(key));
+            return forms.get(0);
+        }
+        JMenu menu = new JMenu(ctx.m(key));
+        menu.setIcon(Ui.icon("copy", 14, Ui.BC700));
+        menu.putClientProperty("FlatLaf.style", MENU_STYLE);
+        forms.forEach(menu::add);
+        return menu;
+    }
+
+    /** A menu item for a request: disabled with the reason after its text when {@code why} is set. */
+    private JMenuItem requestItem(String key, String icon, String why, Runnable action) {
+        String text = why == null ? ctx.m(key) : ctx.m("app.rewrite.menu.disabled", ctx.m(key), ctx.m(why));
+        return iconItem(text, icon, why == null, action);
+    }
+
+    private static String missingKey(Captured.Missing why) {
+        return why == Captured.Missing.TOO_LARGE ? "app.rewrite.menu.why.tooLarge" : "app.rewrite.menu.why.dropped";
+    }
+
+    private static Captured captured(Row r) {
+        return new Captured(r.forward, r.method, url(r), List.copyOf(r.reqShown()),
+                r.reqSent == null ? null : List.copyOf(r.reqHeaders), r.reqBody,
+                Captured.missing(r.reqBody, r.reqHeaders, r.reqTooLarge, r.bodiesDropped),
+                r.code, List.copyOf(r.resShown()), r.resBody,
+                "HEAD".equals(r.method) || r.code != null && r.code == 304 ? null
+                        : Captured.missing(r.resBody, r.resShown(), r.resTooLarge, r.bodiesDropped),
+                r.mocked, r.reqTs, r.resTs, r.endTs);
+    }
+
+    /** Sends the request once more; the capture shows it as a new row. One that may change data is asked about. */
+    private void resend(Captured x) {
+        if (x.changesData() && !OeDialog.confirm(ctx, ctx.m("app.monitor.resend.title"),
+                ctx.m("app.monitor.resend.confirm", x.method(), x.url()))) return;
+        ctx.toast(ctx.m("app.monitor.resend.sent"));
+        Thread.ofVirtual().name("resend").start(() -> {
+            try {
+                Resend.send(x);
+            } catch (java.io.IOException | RuntimeException e) {
+                String why = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+                SwingUtilities.invokeLater(() -> ctx.toast(ctx.m("app.monitor.resend.failed", why)));
+            }
+        });
+    }
+
+    private void saveHar(List<Captured> entries) {
+        if (!OeDialog.confirm(ctx, ctx.m("app.monitor.har.title"), ctx.m("app.monitor.har.confirm"))) return;
+        java.nio.file.Path to = ItemFiles.target(ctx.frame(),
+                "oehostsapp-" + new SimpleDateFormat("yyyyMMdd-HHmmss").format(new Date()), "har");
+        if (to == null) return;
+        // Up to the 96 MB of bodies the tab keeps: not on the event thread.
+        Thread.ofVirtual().name("har").start(() -> {
+            String done;
+            try (java.io.OutputStream out = new java.io.BufferedOutputStream(java.nio.file.Files.newOutputStream(to))) {
+                HarFile.write(entries, BuildInfo.version(), out);
+                done = ctx.m("app.monitor.har.saved", entries.size());
+            } catch (java.io.IOException | RuntimeException e) {
+                done = ctx.m("app.monitor.har.failed");
+            }
+            String text = done;
+            SwingUtilities.invokeLater(() -> ctx.toast(text));
+        });
+    }
+
     /** Starts a rule from a request in {@link RewriteWizard} and adds it to the rules at once. */
     private void newRule(RewriteWizard.Prefill prefill, Action first) {
         String rule = RewriteWizard.show(ctx, prefill, first);
@@ -367,9 +495,12 @@ public final class MonitorTab extends JPanel {
     }
 
     private JMenuItem menuItem(String text, boolean enabled, Runnable action) {
-        JMenuItem item = new JMenuItem(text, Ui.icon("pencil-sparkles", 14, enabled ? Ui.BC700 : Ui.NAV_ICON_DISABLED));
-        item.putClientProperty("FlatLaf.style", "selectionInsets:0,6,0,6; selectionArc:6;"
-                + " selectionBackground:#dff2b8; selectionForeground:#3a6b10");
+        return iconItem(text, "pencil-sparkles", enabled, action);
+    }
+
+    private static JMenuItem iconItem(String text, String icon, boolean enabled, Runnable action) {
+        JMenuItem item = new JMenuItem(text, Ui.icon(icon, 14, enabled ? Ui.BC700 : Ui.NAV_ICON_DISABLED));
+        item.putClientProperty("FlatLaf.style", MENU_STYLE);
         item.setEnabled(enabled);
         if (action != null) item.addActionListener(ev -> action.run());
         return item;
@@ -412,7 +543,7 @@ public final class MonitorTab extends JPanel {
             a.setForeground(Ui.TEXT);
             a.setBorder(Ui.pad(10, 14, 10, 14));
             panels[i] = a;
-            panelCards.add(Ui.plainScroll(a), TABS[i]);
+            panelCards.add(i == REQUEST_TAB || i == RESPONSE_TAB ? withImage(i, Ui.plainScroll(a)) : Ui.plainScroll(a), TABS[i]);
         }
         bar.add(left, BorderLayout.WEST);
         alignBtn = Ui.iconButton("list-indent-increase", null, false, this::toggleAlign);
@@ -431,6 +562,46 @@ public final class MonitorTab extends JPanel {
         p.add(panelCards, BorderLayout.CENTER);
         selectTab(0);
         return p;
+    }
+
+    /** A body tab: its text, or the picture when the body is one. */
+    private JComponent withImage(int i, JComponent text) {
+        JPanel picture = new JPanel(new BorderLayout(0, Ui.px(8)));
+        picture.setBackground(Color.WHITE);
+        picture.setBorder(Ui.pad(10, 14, 10, 14));
+        imageInfo[i] = new JLabel();
+        imageInfo[i].setForeground(Ui.MUTED);
+        imageInfo[i].setFont(Ui.font(Font.PLAIN, 12f));
+        imageViews[i] = new ImageView();
+        picture.add(imageInfo[i], BorderLayout.NORTH);
+        picture.add(imageViews[i], BorderLayout.CENTER);
+        imageCards[i] = new JPanel(new CardLayout());
+        imageCards[i].add(text, "text");
+        imageCards[i].add(picture, "image");
+        return imageCards[i];
+    }
+
+    /**
+     * Shows tab {@code i}'s body as a picture when it is one, over the text {@link #setPanel} put
+     * there; null goes back to the text. A refresh of the same row keeps the picture as it is.
+     */
+    private void showImage(int i, byte[] body, List<String> headers) {
+        byte[] wanted = body != null && ImageBody.likely(body, headers) ? body : null;
+        if (wanted == imageBodies[i]) return;
+        imageBodies[i] = wanted;
+        ((CardLayout) imageCards[i].getLayout()).show(imageCards[i], "text");
+        imageViews[i].setImage(null);
+        if (wanted == null) return;
+        Thread.ofVirtual().name("image-body").start(() -> {
+            ImageBody picture = ImageBody.read(wanted, headers);
+            SwingUtilities.invokeLater(() -> {
+                if (picture == null || imageBodies[i] != wanted) return; // another row was selected meanwhile
+                imageInfo[i].setText(ctx.m(picture.animated() ? "app.monitor.image.animated" : "app.monitor.image.info", picture.format(),
+                        String.valueOf(picture.image().getWidth()), String.valueOf(picture.image().getHeight()), Ui.byteSize(wanted.length)));
+                imageViews[i].setImage(picture.image());
+                ((CardLayout) imageCards[i].getLayout()).show(imageCards[i], "image");
+            });
+        });
     }
 
     private JLabel tabButton(int index) {
@@ -885,8 +1056,14 @@ public final class MonitorTab extends JPanel {
                     if (r.resTs == 0) r.resTs = e.timestamp();
                 }
             }
-            case REQ_BODY -> setBodies(r, e.body(), r.resBody);
-            case RES_BODY -> setBodies(r, r.reqBody, e.body());
+            case REQ_BODY -> {
+                r.reqTooLarge = ProxyMonitor.isTooLargeNotice(e.body());
+                setBodies(r, r.reqTooLarge ? null : e.body(), r.resBody);
+            }
+            case RES_BODY -> {
+                r.resTooLarge = ProxyMonitor.isTooLargeNotice(e.body());
+                setBodies(r, r.reqBody, r.resTooLarge ? null : e.body());
+            }
             case WS_FRAME -> {
                 String text = e.body() == null ? "" : new String(e.body(), StandardCharsets.UTF_8);
                 boolean binary = e.opcode() != null && e.opcode() == 2;
@@ -1072,6 +1249,8 @@ public final class MonitorTab extends JPanel {
         String empty = ctx.m("monitor.detail.empty");
         if (index < 0 || index >= visible.size()) {
             for (int i = 0; i < TABS.length; i++) setPanel(i, empty, true);
+            showImage(REQUEST_TAB, null, null);
+            showImage(RESPONSE_TAB, null, null);
             return;
         }
         Row x = visible.get(index);
@@ -1133,14 +1312,18 @@ public final class MonitorTab extends JPanel {
         if (note != null) {
             setPanel(2, note, true);
             setPanel(3, note, true);
+            showImage(REQUEST_TAB, null, null);
+            showImage(RESPONSE_TAB, null, null);
         } else {
             String req = body(x.reqBody, x.reqShown());
             if (req == null) req = missingBody(x, x.reqTooLarge);
             if (req == null) req = queryString(x.path);
             setPanel(2, req != null ? req : ctx.m("monitor.detail.no.payload"), req == null);
+            showImage(REQUEST_TAB, x.reqBody, x.reqShown());
             String res = body(x.resBody, x.resShown());
             if (res == null) res = missingBody(x, x.resTooLarge);
             setPanel(3, res != null ? res : ctx.m("monitor.detail.no.response"), res == null);
+            showImage(RESPONSE_TAB, x.resBody, x.resShown());
         }
         setPanel(4, x.ws.isEmpty() ? ctx.m("monitor.detail.ws.empty") : String.join("\n", x.ws), x.ws.isEmpty());
     }
@@ -1150,7 +1333,9 @@ public final class MonitorTab extends JPanel {
     private String body(byte[] body, List<String> headers) {
         if (body == null || body.length == 0) return null;
         String text = ProxyMonitor.bodyText(body, headers);
-        return text == null ? ctx.m("app.monitor.binary.body", body.length) : pretty(text);
+        if (text != null) return pretty(text);
+        // Seen only when the picture cannot be shown (AVIF, damaged, too large).
+        return ctx.m(ImageBody.likely(body, headers) ? "app.monitor.image.unreadable" : "app.monitor.binary.body", body.length);
     }
 
     /** A titled list of header lines (the first, the request or status line, left out). */
@@ -1307,32 +1492,41 @@ public final class MonitorTab extends JPanel {
 
         @Override
         public int getColumnCount() {
-            return 7;
+            return COLUMNS.length;
         }
 
         @Override
         public String getColumnName(int c) {
-            return ctx.m("monitor.col." + new String[]{"method", "host", "path", "start", "duration", "code", "size"}[c]);
+            return ctx.m("monitor.col." + COLUMNS[c]);
         }
 
         @Override
         public Class<?> getColumnClass(int c) {
-            return c == 5 ? Integer.class : Object.class;
+            return c == CODE ? Integer.class : Object.class;
         }
 
         @Override
         public Object getValueAt(int r, int c) {
             Row x = visible.get(r);
             return switch (c) {
-                case 0 -> x.method;
-                case 1 -> x.host;
-                case 2 -> x.path;
-                case 3 -> TIME.format(new Date(x.reqTs));
-                case 4 -> duration(x);
-                case 5 -> x.code == null && x.forward && (x.tunnel || x.endTs > 0) ? "-" : x.code;
+                case METHOD -> x.method;
+                case HOST -> x.host;
+                case PROTOCOL -> protocol(x);
+                case PATH -> x.path;
+                case START -> TIME.format(new Date(x.reqTs));
+                case DURATION -> duration(x);
+                case CODE -> x.code == null && x.forward && (x.tunnel || x.endTs > 0) ? "-" : x.code;
                 default -> size(x);
             };
         }
+    }
+
+    /** HTTPS, HTTP, WSS or WS; "-" for a tunnel, whose content nobody saw (port 443 alone proves nothing). */
+    private static String protocol(Row x) {
+        if (x.tunnel) return "-";
+        boolean secure = url(x).regionMatches(true, 0, "https:", 0, 6);
+        if ("websocket".equalsIgnoreCase(ProxyMonitor.header(x.reqHeaders, "Upgrade"))) return secure ? "WSS" : "WS";
+        return secure ? "HTTPS" : "HTTP";
     }
 
     /** Until the response started; for a tunnel, how long it was open. */

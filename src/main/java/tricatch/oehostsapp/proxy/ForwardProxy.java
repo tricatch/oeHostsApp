@@ -388,6 +388,11 @@ public final class ForwardProxy {
         }
     }
 
+    /** The IP the selected oeHosts profiles give {@code host}, or null. */
+    public static String hostsIp(String host) {
+        return hostMap().get(host.toLowerCase(Locale.ROOT));
+    }
+
     /**
      * How LittleProxy resolves a host {@link #override} left to it: the development DNS while it is
      * in force (a failure stays a failure, never the system DNS), else the system DNS as LittleProxy's

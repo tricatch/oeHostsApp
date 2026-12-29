@@ -61,6 +61,27 @@ public record NewRewriteRule(String name, String host, String path, boolean belo
             new Header("If-None-Match", null),
             new Header("If-Modified-Since", null));
 
+    /** Several header changes offered as one template; {@code key} is its message key. */
+    public record Bundle(String key, List<Header> headers) {}
+
+    /** For responses: the browser keeps nothing, so every load asks the server; no cookie is stored. */
+    public static final List<Bundle> RESPONSE_BUNDLES = List.of(
+            new Bundle("app.rewrite.wizard.bundle.noCache", List.of(
+                    new Header("Cache-Control", "no-store"),
+                    new Header("ETag", null),
+                    new Header("Last-Modified", null),
+                    new Header("Expires", null))),
+            new Bundle("app.rewrite.wizard.bundle.noSetCookie", List.of(new Header("Set-Cookie", null))));
+
+    /** For requests: the server cannot answer 304 from what the browser has; no cookie is sent. */
+    public static final List<Bundle> REQUEST_BUNDLES = List.of(
+            new Bundle("app.rewrite.wizard.bundle.noRevalidate", List.of(
+                    new Header("Cache-Control", "no-cache"),
+                    new Header("Pragma", "no-cache"),
+                    new Header("If-None-Match", null),
+                    new Header("If-Modified-Since", null))),
+            new Bundle("app.rewrite.wizard.bundle.noCookie", List.of(new Header("Cookie", null))));
+
     /** A body: the whole of it from {@code text} or {@code file}, or the {@code replace} edits of the original. */
     public record Body(String text, String file, List<Replace> replace) {
         public static Body text(String text) {

@@ -119,8 +119,9 @@ final class RewriteWizard {
         requestBody = new BodyEditor(true, false, changed);
         mockBody = new BodyEditor(false, true, changed);
         headers = new HeaderList(changed,
-                () -> sideRequest.isSelected() ? NewRewriteRule.REQUEST_TEMPLATES : NewRewriteRule.RESPONSE_TEMPLATES).withRow();
-        mockHeaders = new HeaderList(changed, () -> NewRewriteRule.RESPONSE_TEMPLATES);
+                () -> sideRequest.isSelected() ? NewRewriteRule.REQUEST_TEMPLATES : NewRewriteRule.RESPONSE_TEMPLATES,
+                () -> sideRequest.isSelected() ? NewRewriteRule.REQUEST_BUNDLES : NewRewriteRule.RESPONSE_BUNDLES).withRow();
+        mockHeaders = new HeaderList(changed, () -> NewRewriteRule.RESPONSE_TEMPLATES, List::of);
 
         for (String m : METHODS) method.addItem(m);
         method.setEditable(true);
@@ -151,7 +152,6 @@ final class RewriteWizard {
         stack(form,
                 target(),
                 line(),
-                heading(ctx.m("app.rewrite.wizard.action")),
                 actionButtons(),
                 cardsPanel());
 
@@ -225,7 +225,8 @@ final class RewriteWizard {
     }
 
     private JComponent actionButtons() {
-        JPanel p = new JPanel(new FlowLayout(FlowLayout.LEFT, Ui.px(6), 0));
+        // No gap of the layout's own: it would also indent the first button.
+        JPanel p = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
         p.setOpaque(false);
         for (Action a : Action.values()) {
             JToggleButton b = new JToggleButton(ctx.m("app.rewrite.wizard.action." + a.name()), a == action);
@@ -239,6 +240,7 @@ final class RewriteWizard {
                 refresh();
             });
             actions.add(b);
+            if (p.getComponentCount() > 0) p.add(Box.createHorizontalStrut(Ui.px(6)));
             p.add(b);
         }
         return p;
@@ -307,7 +309,13 @@ final class RewriteWizard {
      */
     private void fitToForm() {
         int h = form.getPreferredSize().height;
-        if (h == formHeight) return;
+        if (h == formHeight) {
+            // Measuring an invalid form leaves its sizes cached in the BoxLayouts, and a row added before
+            // the next layout would not clear them (Swing stops at an ancestor that is already invalid):
+            // the row stayed hidden. Laid out now, the next change reaches every ancestor again.
+            form.validate();
+            return;
+        }
         formHeight = h;
         if (!dialog.isShowing()) return; // sized by showCentered the first time
         int width = dialog.getWidth();
@@ -640,7 +648,8 @@ final class RewriteWizard {
 
     /**
      * Header changes: each row sets a header to a value or removes it. Its templates button fills in
-     * an often used one ({@link NewRewriteRule#RESPONSE_TEMPLATES}, {@link NewRewriteRule#REQUEST_TEMPLATES}).
+     * an often used one ({@link NewRewriteRule#RESPONSE_TEMPLATES}, {@link NewRewriteRule#REQUEST_TEMPLATES}),
+     * or several at once ({@link NewRewriteRule.Bundle}).
      */
     private final class HeaderList {
 
@@ -649,10 +658,13 @@ final class RewriteWizard {
         private final List<Object[]> items = new ArrayList<>();
         private final Runnable changed;
         private final java.util.function.Supplier<List<Header>> templates;
+        private final java.util.function.Supplier<List<NewRewriteRule.Bundle>> bundles;
 
-        HeaderList(Runnable changed, java.util.function.Supplier<List<Header>> templates) {
+        HeaderList(Runnable changed, java.util.function.Supplier<List<Header>> templates,
+                   java.util.function.Supplier<List<NewRewriteRule.Bundle>> bundles) {
             this.changed = changed;
             this.templates = templates;
+            this.bundles = bundles;
             rows.setLayout(new BoxLayout(rows, BoxLayout.Y_AXIS));
             rows.setOpaque(false);
             panel = new JPanel(new BorderLayout(0, Ui.px(6)));
@@ -665,16 +677,24 @@ final class RewriteWizard {
 
         private void showTemplates(JButton from) {
             JPopupMenu menu = new JPopupMenu();
+            for (NewRewriteRule.Bundle b : bundles.get()) {
+                menu.add(templateItem(ctx.m(b.key()), () -> b.headers().forEach(this::useTemplate)));
+            }
+            if (menu.getComponentCount() > 0) menu.addSeparator();
             for (Header h : templates.get()) {
                 String text = h.value() == null ? ctx.m("app.rewrite.wizard.template.remove", h.name()) : h.line();
-                JMenuItem item = new JMenuItem(text);
-                item.putClientProperty("html.disable", Boolean.TRUE);
-                item.putClientProperty("FlatLaf.style", "selectionInsets:0,6,0,6; selectionArc:6;"
-                        + " selectionBackground:#dff2b8; selectionForeground:#3a6b10");
-                item.addActionListener(e -> useTemplate(h));
-                menu.add(item);
+                menu.add(templateItem(text, () -> useTemplate(h)));
             }
             menu.show(from, 0, from.getHeight());
+        }
+
+        private JMenuItem templateItem(String text, Runnable use) {
+            JMenuItem item = new JMenuItem(text);
+            item.putClientProperty("html.disable", Boolean.TRUE);
+            item.putClientProperty("FlatLaf.style", "selectionInsets:0,6,0,6; selectionArc:6;"
+                    + " selectionBackground:#dff2b8; selectionForeground:#3a6b10");
+            item.addActionListener(e -> use.run());
+            return item;
         }
 
         /** Adds a row with {@code h}, without moving the focus. */

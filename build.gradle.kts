@@ -4,7 +4,7 @@ plugins {
 }
 
 group = "tricatch.oehostsapp"
-version = "0.5.6"
+version = "0.5.7"
 
 repositories {
     mavenCentral()
@@ -37,6 +37,13 @@ dependencies {
     implementation("io.github.littleproxy:littleproxy:2.9.1")
     // QR code on the phone setup page (pure Java, no native parts).
     implementation("com.google.zxing:core:3.5.4")
+    // Brotli and zstd bodies on the Network tab, for display and HAR only. Both are pure Java;
+    // aircompressor stays on 2.x: 3.x needs Java 22 and brings native libraries.
+    implementation("org.brotli:dec:0.1.2")
+    implementation("io.airlift:aircompressor:2.0.3")
+    // WebP and ICO pictures on the Network tab (pure Java; the JDK reads PNG, JPEG, GIF, BMP).
+    implementation("com.twelvemonkeys.imageio:imageio-webp:3.15.3")
+    implementation("com.twelvemonkeys.imageio:imageio-bmp:3.15.3")
 
     // Newer than what littleproxy / oe-proxy / jackson pull in, for their security fixes:
     // guava 33.7.1 has GHSA-xxph-c9ww-hj94 (fixed in 33.7.2); netty, bouncycastle and snakeyaml
