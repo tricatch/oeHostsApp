@@ -71,8 +71,6 @@ public final class ProxyRuntime {
     private static volatile String error;
     private static volatile Path dataDir;
     private static volatile Store store;
-    /** Whether startSslPassServer has succeeded once (later starts go through its own restart). */
-    private static volatile boolean started;
     /** "routes loaded: none" was logged: without a vhost the loader runs for every SSL proxy request. */
     private static volatile boolean noRoutesLogged;
     /** The binding of the last (re)start: 127.0.0.1, one IPv4 address, or 0.0.0.0. */
@@ -90,7 +88,7 @@ public final class ProxyRuntime {
     }
 
     public static int port() {
-        return ReverseProxyServer.HTTPS_PORT;
+        return ReverseProxyServer.getConfig().getHttps().getPort();
     }
 
     /** The binding of the last (re)start: 127.0.0.1, one IPv4 address, or 0.0.0.0. */
@@ -131,11 +129,11 @@ public final class ProxyRuntime {
 
     /**
      * Restarts the proxy in the background (after a new CA or binding, or to retry a failed start).
-     * A server that once started is restarted in place, which also reloads the CA.
+     * A server that is listening is restarted in place, which also reloads the CA.
      */
     public static void restart() {
         worker.execute(() -> {
-            if (!started) {
+            if (!ReverseProxyServer.isListening()) {
                 run();
                 return;
             }
@@ -185,14 +183,12 @@ public final class ProxyRuntime {
             ReverseProxyServer.setErrorPageRenderer(new LoggingErrors(store));
             Rewrite.apply(store);
 
-            // SSLPassServer binds on an executor thread and only logs a failure there, so check the
-            // port first to be able to show why the proxy is not running.
+            // Not only for its message: see probePort for what the start itself does not notice.
             String[] addresses = applyBinding();
             log.info("proxy starting on {}:{} (CA {})", String.join(", ", addresses), port(), cert.toAbsolutePath());
             set(State.STARTING, null);
             probePort(port(), addresses);
             ReverseProxyServer.startSslPassServer();
-            started = true;
             set(State.RUNNING, null);
         } catch (Exception e) {
             set(State.FAILED, message(e));
