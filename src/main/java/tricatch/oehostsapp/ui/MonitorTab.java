@@ -141,6 +141,11 @@ public final class MonitorTab extends JPanel {
             return !rewriteRules.isEmpty();
         }
 
+        /** Rewrite answered as a Mock rule says; not when it could only answer with an error. */
+        boolean mock() {
+            return mocked && !Rewrite.failed(rewriteNote);
+        }
+
         /** The request headers as they went upstream. */
         List<String> reqShown() {
             return reqSent != null ? reqSent : reqHeaders;
@@ -230,7 +235,9 @@ public final class MonitorTab extends JPanel {
             @Override
             public String getToolTipText(java.awt.event.MouseEvent e) {
                 int r = rowAtPoint(e.getPoint());
-                return r < 0 || r >= visible.size() ? null : Ui.plain(url(visible.get(r)));
+                if (r < 0 || r >= visible.size()) return null;
+                Row x = visible.get(r);
+                return x.mock() ? mockTip(url(x), ctx.m("app.monitor.detail.rewrite.mock.value"), x.rewriteRules) : Ui.plain(url(x));
             }
         };
         setBackground(Color.WHITE);
@@ -253,6 +260,7 @@ public final class MonitorTab extends JPanel {
         th.setBackground(new Color(0xf5fbec));
         th.setForeground(Ui.MUTED);
         th.putClientProperty("FlatLaf.style", "separatorColor:#e6f0d8; bottomSeparatorColor:#e6f0d8; height:30");
+        Icon mockBadge = Ui.badge(ctx.m("app.rewrite.badge.mock"));
         DefaultTableCellRenderer cell = new DefaultTableCellRenderer() {
             @Override
             public Component getTableCellRendererComponent(JTable t, Object v, boolean sel, boolean focus, int r, int c) {
@@ -263,8 +271,9 @@ public final class MonitorTab extends JPanel {
                 if (c == CODE && v instanceof Integer code) setForeground(code >= 500 ? Ui.DANGER : code >= 400 ? AMBER : Ui.BC700);
                 // Not encrypted: the exception among the rows.
                 if (c == PROTOCOL && ("HTTP".equals(v) || "WS".equals(v))) setForeground(AMBER);
-                // A request or response Rewrite changed: marked in front of its path.
-                setIcon(c == PATH && r < visible.size() && visible.get(r).rewritten() ? Ui.icon("pencil-sparkles", 13, Ui.BC700) : null);
+                // In front of the path: answered by a Mock rule, or changed by Rewrite.
+                Row x = c == PATH && r < visible.size() ? visible.get(r) : null;
+                setIcon(x == null || !x.rewritten() ? null : x.mock() ? mockBadge : Ui.icon("pencil-sparkles", 13, Ui.BC700));
                 setHorizontalAlignment(c >= DURATION ? RIGHT : LEFT);
                 return this;
             }
@@ -1548,6 +1557,11 @@ public final class MonitorTab extends JPanel {
                 default -> size(x);
             };
         }
+    }
+
+    /** The tooltip of a row a Mock rule answered: its URL, {@code what} that means, and the rules. */
+    static String mockTip(String url, String what, java.util.Collection<String> rules) {
+        return "<html>" + Ui.esc(url) + "<br>" + Ui.esc(what) + "<br>Rewrite: " + Ui.esc(String.join(", ", rules)) + "</html>";
     }
 
     /** HTTPS, HTTP, WSS or WS; "-" for a tunnel, whose content nobody saw (port 443 alone proves nothing). */

@@ -177,6 +177,18 @@ public final class Rewrite {
     }
 
     /**
+     * Whether {@code note} ({@code RewriteRules.N_*}, or null) says that a rule could not be carried out
+     * and the client got an error page for it. The other notes are of bodies sent as they were.
+     */
+    public static boolean failed(String note) {
+        return note != null && switch (note) {
+            case RewriteRules.N_URL_FAILED, RewriteRules.N_REPLACE_FAILED, RewriteRules.N_FILE_ACCESS,
+                 RewriteRules.N_FILE_SIZE, RewriteRules.N_FILE_READ -> true;
+            default -> false;
+        };
+    }
+
+    /**
      * {@code rules} without the {@code index}-th rule, or null when it cannot be cut out (text with
      * problems, or a list written in flow style). The rule goes from its own line to the next rule's,
      * comments and blank lines after it included; removing the last rule leaves an empty text.

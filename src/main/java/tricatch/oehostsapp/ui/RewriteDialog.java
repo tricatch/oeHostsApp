@@ -202,6 +202,12 @@ final class RewriteDialog {
             JLabel name = new JLabel(r.label());
             name.putClientProperty("html.disable", Boolean.TRUE);
             name.setFont(Ui.font(Font.BOLD, 12.5f));
+            if (r.mock()) {
+                // After the name, so the names stay lined up; a name cut off keeps its badge.
+                name.setIcon(Ui.badge(ctx.m("app.rewrite.badge.mock")));
+                name.setHorizontalTextPosition(SwingConstants.LEADING);
+                name.setIconTextGap(Ui.px(8));
+            }
             name.setForeground(r.enabled() ? Ui.TEXT : Ui.MUTED);
             name.setMinimumSize(new Dimension(0, name.getPreferredSize().height));
             c.gridx = 1;
@@ -233,8 +239,7 @@ final class RewriteDialog {
             list.add(delete, c);
 
             String where = r.host() + (r.paths().equals(List.of("/**")) ? "" : " " + String.join(", ", r.paths()))
-                    + (r.methods().isEmpty() ? "" : "  " + String.join(", ", r.methods()))
-                    + (r.mock() ? "  " + ctx.m("app.rewrite.list.mock") : "");
+                    + (r.methods().isEmpty() ? "" : "  " + String.join(", ", r.methods()));
             JLabel detail = new JLabel(r.enabled() && !reached ? where + "  —  " + ctx.m("app.rewrite.list.unreached") : where);
             detail.putClientProperty("html.disable", Boolean.TRUE);
             detail.setFont(Ui.mono(11.5f));
