@@ -152,7 +152,6 @@ final class RewriteWizard {
         stack(form,
                 target(),
                 line(),
-                heading(ctx.m("app.rewrite.wizard.action")),
                 actionButtons(),
                 cardsPanel());
 
@@ -226,7 +225,8 @@ final class RewriteWizard {
     }
 
     private JComponent actionButtons() {
-        JPanel p = new JPanel(new FlowLayout(FlowLayout.LEFT, Ui.px(6), 0));
+        // No gap of the layout's own: it would also indent the first button.
+        JPanel p = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
         p.setOpaque(false);
         for (Action a : Action.values()) {
             JToggleButton b = new JToggleButton(ctx.m("app.rewrite.wizard.action." + a.name()), a == action);
@@ -240,6 +240,7 @@ final class RewriteWizard {
                 refresh();
             });
             actions.add(b);
+            if (p.getComponentCount() > 0) p.add(Box.createHorizontalStrut(Ui.px(6)));
             p.add(b);
         }
         return p;
