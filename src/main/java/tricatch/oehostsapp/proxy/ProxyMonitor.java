@@ -180,6 +180,11 @@ public final class ProxyMonitor implements HttpEventConsumer {
         return TOO_LARGE_NOTICE.matcher(new String(body, StandardCharsets.UTF_8)).matches();
     }
 
+    /** The charset the body {@code headers} describe is in: the Content-Type's, else UTF-8. */
+    static Charset charset(List<String> headers) {
+        return charsetOf(header(headers, "Content-Type"));
+    }
+
     private static Charset charsetOf(String contentType) {
         if (contentType != null) {
             for (String part : contentType.split(";")) {

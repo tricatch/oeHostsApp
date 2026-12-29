@@ -340,7 +340,7 @@ public final class MonitorTab extends JPanel {
 
     /**
      * The right-click menu of a row: a tunnel's adds its domain to the SSL proxy; a request can be
-     * sent again, copied as curl and saved as HAR; one that passed oe-proxy makes a Rewrite rule
+     * sent again as it is or edited, copied as curl and saved as HAR; one that passed oe-proxy makes a Rewrite rule
      * from it, which cannot change what the proxy service relays itself (its rows say so).
      */
     private void rowMenu(java.awt.event.MouseEvent e) {
@@ -394,6 +394,12 @@ public final class MonitorTab extends JPanel {
                 : x.requestMissing() == null ? null : missingKey(x.requestMissing());
         menu.add(requestItem("app.monitor.menu.resend", "refresh-cw",
                 why == null && !recording ? "app.monitor.menu.why.stopped" : why, () -> resend(x)));
+        menu.add(requestItem("app.monitor.menu.edit", "pencil-line",
+                why == null && !recording ? "app.monitor.menu.why.stopped" : why, () -> {
+                    // The dialog shows what is sent, and its button is the consent: not asked about again.
+                    Captured edited = EditRequestDialog.show(ctx, x);
+                    if (edited != null) send(edited);
+                }));
         menu.add(curlMenu(x, why));
         menu.addSeparator();
         menu.add(requestItem("app.monitor.menu.har.one", "file-down", null, () -> saveHar(List.of(x))));
@@ -458,6 +464,10 @@ public final class MonitorTab extends JPanel {
     private void resend(Captured x) {
         if (x.changesData() && !OeDialog.confirm(ctx, ctx.m("app.monitor.resend.title"),
                 ctx.m("app.monitor.resend.confirm", x.method(), x.url()))) return;
+        send(x);
+    }
+
+    private void send(Captured x) {
         ctx.toast(ctx.m("app.monitor.resend.sent"));
         Thread.ofVirtual().name("resend").start(() -> {
             try {

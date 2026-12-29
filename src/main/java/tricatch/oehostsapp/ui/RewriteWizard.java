@@ -37,7 +37,7 @@ final class RewriteWizard {
     /** oe-proxy's problems of the fields above the name, reported before it. */
     private static final java.util.Set<String> TARGET_PROBLEMS = java.util.Set.of(
             RewriteRules.P_HOST_INVALID, RewriteRules.P_HOST_REQUIRED, RewriteRules.P_PATH_INVALID, RewriteRules.P_METHOD_INVALID);
-    private static final String[] METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"};
+    static final String[] METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"};
 
     /**
      * What a captured request fills in; every part may be null. {@code status} and
