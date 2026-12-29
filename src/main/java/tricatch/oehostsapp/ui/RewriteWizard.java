@@ -68,7 +68,9 @@ final class RewriteWizard {
     private final JRadioButton sideRequest;
     private final HeaderList headers;
     private final JTextField status = field();
+    private final JTextField delay = field();
     private final JTextField mockStatus = field();
+    private final JTextField mockDelay = field();
     private final HeaderList mockHeaders;
     private final BodyEditor mockBody;
     private final JTextField name = field();
@@ -194,7 +196,7 @@ final class RewriteWizard {
         add = dialog.button(ctx.m("app.rewrite.wizard.add"), true, this::add);
         dialog.button(ctx.m("btn.cancel"), false, dialog::dispose);
 
-        for (JTextComponent t : new JTextComponent[]{host, path, status, mockStatus}) onChange(t, this::refresh);
+        for (JTextComponent t : new JTextComponent[]{host, path, status, delay, mockStatus, mockDelay}) onChange(t, this::refresh);
         onChange(name, () -> {
             if (!settingName) nameEdited = true;
             refresh();
@@ -250,12 +252,16 @@ final class RewriteWizard {
         cards.put(column(note("app.rewrite.wizard.action.RESPONSE_BODY.desc"), responseBody.panel), Action.RESPONSE_BODY.name());
         cards.put(column(note("app.rewrite.wizard.action.MOCK.desc"),
                 row(ctx.m("app.rewrite.wizard.status"), narrow(mockStatus)),
+                row(ctx.m("app.rewrite.wizard.delay"), flow(narrow(mockDelay), note("app.rewrite.wizard.delay.hint.mock"))),
                 row(ctx.m("app.rewrite.wizard.headers"), mockHeaders.panel),
                 row(ctx.m("app.rewrite.wizard.body"), mockBody.panel)), Action.MOCK.name());
         cards.put(column(flow(sideResponse, sideRequest), headers.panel), Action.HEADER.name());
         cards.put(column(note("app.rewrite.wizard.action.STATUS.desc"),
                 row(ctx.m("app.rewrite.wizard.status"), narrow(status))),
                 Action.STATUS.name());
+        cards.put(column(note("app.rewrite.wizard.action.DELAY.desc"),
+                row(ctx.m("app.rewrite.wizard.delay"), flow(narrow(delay), note("app.rewrite.wizard.delay.hint")))),
+                Action.DELAY.name());
         cards.put(column(note("app.rewrite.wizard.action.REQUEST_BODY.desc"), requestBody.panel), Action.REQUEST_BODY.name());
         cards.show(action.name());
         return cards;
@@ -266,17 +272,18 @@ final class RewriteWizard {
     private NewRewriteRule rule() {
         String m = methodOne.isSelected() && method.getEditor().getItem() != null ? String.valueOf(method.getEditor().getItem()) : "";
         return switch (action) {
-            case RESPONSE_BODY -> rule(m, null, List.of(), null, responseBody.body());
-            case REQUEST_BODY -> rule(m, null, List.of(), null, requestBody.body());
-            case HEADER -> rule(m, sideRequest.isSelected() ? Side.REQUEST : Side.RESPONSE, headers.headers(), null, null);
-            case STATUS -> rule(m, null, List.of(), status.getText(), null);
-            case MOCK -> rule(m, null, mockHeaders.headers(), mockStatus.getText(), mockBody.body());
+            case RESPONSE_BODY -> rule(m, null, List.of(), null, null, responseBody.body());
+            case REQUEST_BODY -> rule(m, null, List.of(), null, null, requestBody.body());
+            case HEADER -> rule(m, sideRequest.isSelected() ? Side.REQUEST : Side.RESPONSE, headers.headers(), null, null, null);
+            case STATUS -> rule(m, null, List.of(), status.getText(), null, null);
+            case DELAY -> rule(m, null, List.of(), null, delay.getText(), null);
+            case MOCK -> rule(m, null, mockHeaders.headers(), mockStatus.getText(), mockDelay.getText(), mockBody.body());
         };
     }
 
-    private NewRewriteRule rule(String m, Side side, List<Header> hs, String st, Body body) {
+    private NewRewriteRule rule(String m, Side side, List<Header> hs, String st, String dl, Body body) {
         return new NewRewriteRule(name.getText(), host.getText(), path.getText(), pathBelow.isSelected(), m,
-                action, side, hs, st, body);
+                action, side, hs, st, dl, body);
     }
 
     private void refresh() {

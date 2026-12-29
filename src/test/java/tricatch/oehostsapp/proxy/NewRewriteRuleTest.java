@@ -111,6 +111,25 @@ class NewRewriteRuleTest {
         assertNull(bare.status());
     }
 
+    private static NewRewriteRule delayed(Action action, String delay) {
+        return new NewRewriteRule("", "a.com", "/x", false, "", action, null, null, null, delay, null);
+    }
+
+    @Test
+    void delay_aloneOrWithAMock_isMilliseconds() {
+        RewriteRule alone = parsed(delayed(Action.DELAY, " 3000 "));
+        assertEquals(3000, alone.delayMs());
+        assertFalse(alone.mock());
+        RewriteRule mock = parsed(delayed(Action.MOCK, "1500"));
+        assertTrue(mock.mock());
+        assertEquals(1500, mock.delayMs());
+        assertNull(parsed(delayed(Action.MOCK, " ")).delayMs());
+        for (String wrong : new String[]{"", null, "0", "120001", "3s", "1.5", "-1"}) {
+            assertEquals(List.of(RewriteRules.P_DELAY_INVALID), codes(delayed(Action.DELAY, wrong)), wrong);
+        }
+        assertEquals(List.of(RewriteRules.P_DELAY_INVALID), codes(delayed(Action.MOCK, "3s")));
+    }
+
     @Test
     void wrongInput_isRefusedByOeProxysCheck() {
         assertEquals(List.of(RewriteRules.P_STATUS_INVALID), codes(rule(Action.STATUS, null, null, "abc", null)));

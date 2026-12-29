@@ -19,13 +19,15 @@ import java.util.regex.Pattern;
  * @param side    whose headers {@link Action#HEADER} changes
  * @param headers header changes ({@link Action#HEADER}) or the mock answer's headers ({@link Action#MOCK})
  * @param status  the status to send, as typed ({@link Action#STATUS}, {@link Action#MOCK}; blank for none with a mock)
+ * @param delay   how long to hold the response back, in milliseconds as typed ({@link Action#DELAY}, {@link Action#MOCK};
+ *                blank for none with a mock)
  * @param body    the body ({@link Action#RESPONSE_BODY}, {@link Action#REQUEST_BODY}, {@link Action#MOCK}; null for none with a mock)
  */
 public record NewRewriteRule(String name, String host, String path, boolean below, String method,
-                             Action action, Side side, List<Header> headers, String status, Body body) {
+                             Action action, Side side, List<Header> headers, String status, String delay, Body body) {
 
     /** The one thing a wizard-made rule does. */
-    public enum Action { RESPONSE_BODY, MOCK, HEADER, STATUS, REQUEST_BODY }
+    public enum Action { RESPONSE_BODY, MOCK, HEADER, STATUS, DELAY, REQUEST_BODY }
 
     public enum Side { REQUEST, RESPONSE }
 
@@ -106,6 +108,12 @@ public record NewRewriteRule(String name, String host, String path, boolean belo
         headers = headers == null ? List.of() : List.copyOf(headers);
     }
 
+    /** A rule without a delay. */
+    public NewRewriteRule(String name, String host, String path, boolean below, String method,
+                          Action action, Side side, List<Header> headers, String status, Body body) {
+        this(name, host, path, below, method, action, side, headers, status, null, body);
+    }
+
     /** The host as it goes into the rule: no port, no trailing dot, lower case. */
     public String hostName() {
         String h = host == null ? "" : host.strip();
@@ -146,11 +154,13 @@ public record NewRewriteRule(String name, String host, String path, boolean belo
         switch (action) {
             case RESPONSE_BODY -> body(b.append("  response:\n"), body);
             case REQUEST_BODY -> body(b.append("  request:\n"), body);
-            case STATUS -> status(b.append("  response:\n"), status == null ? "" : status);
+            case STATUS -> number(b.append("  response:\n"), "status", status == null ? "" : status);
+            case DELAY -> number(b.append("  response:\n"), "delay", delay == null ? "" : delay);
             case HEADER -> headers(b.append(side == Side.REQUEST ? "  request:\n" : "  response:\n"), headers);
             case MOCK -> {
                 b.append("  response:\n").append("    mock: true\n");
-                if (status != null && !status.isBlank()) status(b, status);
+                if (status != null && !status.isBlank()) number(b, "status", status);
+                if (delay != null && !delay.isBlank()) number(b, "delay", delay);
                 if (!headers.isEmpty()) headers(b, headers);
                 if (body != null) body(b, body);
             }
@@ -158,10 +168,10 @@ public record NewRewriteRule(String name, String host, String path, boolean belo
         return b.toString();
     }
 
-    /** A number as a number (oe-proxy checks its range); anything else quoted, which oe-proxy refuses as a status. */
-    private static void status(StringBuilder b, String status) {
-        String s = status.strip();
-        b.append("    status: ").append(NUMBER.matcher(s).matches() ? s : Rewrite.quote(s)).append('\n');
+    /** A number as a number (oe-proxy checks its range); anything else quoted, which oe-proxy refuses for these keys. */
+    private static void number(StringBuilder b, String key, String value) {
+        String s = value.strip();
+        b.append("    ").append(key).append(": ").append(NUMBER.matcher(s).matches() ? s : Rewrite.quote(s)).append('\n');
     }
 
     private static void headers(StringBuilder b, List<Header> headers) {

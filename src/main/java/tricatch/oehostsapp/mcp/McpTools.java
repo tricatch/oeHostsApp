@@ -165,13 +165,14 @@ final class McpTools {
     /** The rule syntax, for the Rewrite tools' descriptions. */
     static final String REWRITE_SYNTAX = "Rules: a YAML list; each item has name (optional), enabled (default true), "
             + "match {host (required; *.example.com for subdomains), path (Ant pattern or a list, default /**, query "
-            + "ignored), method (or a list)}, request {header, body} and response {mock, status, header, body}. header: a "
+            + "ignored), method (or a list)}, request {header, body} and response {mock, status, delay, header, body}. header: a "
             + "list of \"Name: value\" (set) and \"--Name\" (remove); Content-Length, Transfer-Encoding, Connection and "
-            + "Upgrade cannot be changed. status: 200-599. body: text or file (absolute path) replaces the whole body; "
+            + "Upgrade cannot be changed. status: 200-599. delay: 1-120000 milliseconds "
+            + "added before the response is sent, also to a mock. body: text or file (absolute path) replaces the whole body; "
             + "replace: [{find, with, regex}] edits its text in order (regex: Java syntax, $1 for a group; gzip and "
             + "deflate bodies are undone, up to 16 MB). mock: true answers without sending the request to the server "
             + "(status 200 unless given, empty body unless given). Every enabled rule that matches applies, in order; "
-            + "for status and a whole body the last one wins.";
+            + "for status, delay and a whole body the last one wins.";
 
     // ── Rewrite ───────────────────────────────────────────────
 
