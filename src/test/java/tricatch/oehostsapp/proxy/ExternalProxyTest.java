@@ -115,8 +115,8 @@ class ExternalProxyTest {
 
     @Test
     void checksTheExceptionList() {
-        assertEquals(List.of(), ExternalProxy.exceptionProblems("*.a.test\n!b.a.test\n# c\n\n10.0.0.1\n2001:db8::1"));
-        assertEquals(List.of(1, 3), ExternalProxy.exceptionProblems("a b\nok.test\n10.0.0.999"));
+        assertEquals(List.of(), HostList.problems("*.a.test\n!b.a.test\n# c\n\n10.0.0.1\n2001:db8::1"));
+        assertEquals(List.of(1, 3), HostList.problems("a b\nok.test\n10.0.0.999"));
     }
 
     @Test

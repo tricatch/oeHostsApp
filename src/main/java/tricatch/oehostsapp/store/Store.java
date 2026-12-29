@@ -662,6 +662,7 @@ public final class Store {
         if (settings) {
             from.settings.sslProxy.enabled = data.settings.sslProxy.enabled;
             from.settings.rewrite.enabled = data.settings.rewrite.enabled; // nor Rewrite
+            from.settings.blocking.enabled = data.settings.blocking.enabled; // nor blocking
             // Which way this PC gets out depends on its network, and a file must not redirect its traffic.
             from.settings.externalProxy = data.settings.externalProxy;
             from.settings.mcp.enabled = data.settings.mcp.enabled;

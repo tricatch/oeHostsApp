@@ -510,6 +510,12 @@ final class McpTools {
         ssl.put("decrypting", SslProxy.active());
         ssl.put("domains", domains);
 
+        ObjectNode blocking = out.putObject("blocking");
+        synchronized (store) {
+            blocking.put("enabled", store.data.settings.blocking.enabled);
+            blocking.put("hosts", store.data.settings.blocking.hosts);
+        }
+
         ObjectNode external = out.putObject("externalProxy");
         var through = ExternalProxy.effective().proxy();
         external.put("enabled", through != null);
@@ -1415,7 +1421,7 @@ final class McpTools {
         p.putObject("host").put("type", "string").put("description", "Only hosts containing this text (case-insensitive).");
         p.putObject("method").put("type", "string").put("description", "Only this HTTP method, e.g. POST or CONNECT.");
         p.putObject("status").put("type", "string").put("description",
-                "Only this status: a code (404), a class (5xx), or \"failed\" (no answer: DNS, connect or timeout failure).");
+                "Only this status: a code (404), a class (5xx), or \"failed\" (no answer: DNS, connect or timeout failure; or blocked by the app).");
         p.putObject("contentOnly").put("type", "boolean").put("description", "Leave out HTTPS tunnels without content.");
         p.putObject("limit").put("type", "integer").put("minimum", 1).put("maximum", MAX_LIST)
                 .put("description", "At most this many entries (default " + DEFAULT_LIST + ").");

@@ -69,7 +69,7 @@ public final class MonitorTab extends JPanel {
     /** The reverse proxy's events come from worker threads: a request may be reported just after its tunnel closed. */
     private static final int DECRYPTED_GRACE_MS = 600;
     private static final boolean WINDOWS = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).startsWith("windows");
-    private static final String MENU_STYLE = "selectionInsets:0,6,0,6; selectionArc:6;"
+    static final String MENU_STYLE = "selectionInsets:0,6,0,6; selectionArc:6;"
             + " selectionBackground:#dff2b8; selectionForeground:#3a6b10";
     private static final String[] COLUMNS = {"method", "host", "path", "protocol", "start", "duration", "code", "size"};
     /** Indexes into {@link #COLUMNS}. */
@@ -215,6 +215,7 @@ public final class MonitorTab extends JPanel {
     private boolean searchTooSlow;
     private Runnable gotoCa = () -> {};
     private final SslProxyControls ssl;
+    private final BlockControls blocking;
     private final RewriteControls rewrite;
 
     public MonitorTab(AppContext ctx) {
@@ -223,6 +224,7 @@ public final class MonitorTab extends JPanel {
         sortByName = ctx.settings(st -> st.monitor.sortByName);
         alignValues = ctx.settings(st -> st.monitor.alignValues);
         ssl = new SslProxyControls(ctx, () -> gotoCa.run());
+        blocking = new BlockControls(ctx);
         rewrite = new RewriteControls(ctx, ssl::addDomain);
         table = new JTable(model) {
             @Override
@@ -321,6 +323,10 @@ public final class MonitorTab extends JPanel {
         gotoCa = r;
     }
 
+    void showBlockSettings() {
+        blocking.open();
+    }
+
     void showSslSettings() {
         ssl.openSettings();
     }
@@ -384,6 +390,8 @@ public final class MonitorTab extends JPanel {
                 menu.add(menuItem(ctx.m("app.rewrite.menu.edit"), true, rewrite::open));
             }
         }
+        menu.addSeparator();
+        menu.add(blocking.menuItem(x.host));
         menu.show(table, e.getX(), e.getY());
     }
 
@@ -676,10 +684,12 @@ public final class MonitorTab extends JPanel {
         p.add(ssl.panel);
         p.add(Box.createHorizontalStrut(Ui.px(6)));
         p.add(rewrite.panel);
+        p.add(Box.createHorizontalStrut(Ui.px(6)));
+        p.add(blocking.panel);
         p.add(Box.createHorizontalStrut(Ui.px(20))); // and the search
         p.add(search.navGroup());
         // Only the search field narrows in a small window; the buttons keep their size.
-        for (JComponent c : new JComponent[]{capturePair, ssl.panel, rewrite.panel}) {
+        for (JComponent c : new JComponent[]{capturePair, ssl.panel, rewrite.panel, blocking.panel}) {
             c.setMinimumSize(c.getPreferredSize());
             c.setMaximumSize(c.getPreferredSize());
         }
@@ -1372,6 +1382,7 @@ public final class MonitorTab extends JPanel {
             case DNS -> "app.monitor.failure.dns";
             case CONNECT -> "app.monitor.failure.connect";
             case TIMEOUT -> "app.monitor.failure.timeout";
+            case BLOCKED -> "app.monitor.failure.blocked";
         });
     }
 

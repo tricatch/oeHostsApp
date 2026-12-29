@@ -2,6 +2,7 @@ package tricatch.oehostsapp.ui;
 
 import tricatch.oehostsapp.proxy.ExternalProxy;
 import tricatch.oehostsapp.proxy.ForwardProxy;
+import tricatch.oehostsapp.proxy.HostList;
 
 import javax.swing.*;
 import java.awt.*;
@@ -30,7 +31,7 @@ final class ExternalProxyPage {
         Switch on = new Switch(ctx.settings(s -> s.externalProxy.enabled), Ui.BC500);
         JTextField server = Ui.formField(new JTextField(ctx.settings(s -> s.externalProxy.server)), "");
         CodeEditor bypass = new CodeEditor(null);
-        bypass.lineHighlighting(ExternalProxy::validException);
+        bypass.lineHighlighting(HostList::valid);
         bypass.setText(ctx.settings(s -> s.externalProxy.bypass));
         JComponent bypassBox = framed(bypass.scroll);
         bypassBox.setPreferredSize(Ui.dim(100, 150));
@@ -55,7 +56,7 @@ final class ExternalProxyPage {
                     return;
                 }
             }
-            List<Integer> bad = ExternalProxy.exceptionProblems(exceptions);
+            List<Integer> bad = HostList.problems(exceptions);
             if (!bad.isEmpty()) {
                 bypass.goTo(bad.get(0) - 1, 0);
                 error(st, ctx.m("app.ssl.invalid", bad.get(0)));

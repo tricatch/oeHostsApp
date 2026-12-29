@@ -63,6 +63,12 @@ public final class Settings {
         public String bypass = "";
     }
 
+    /** The hosts the proxy service refuses: the switch and the list as typed ({@code proxy.HostList}'s lines). */
+    public static class Blocking {
+        public boolean enabled;
+        public String hosts = "";
+    }
+
     /**
      * The Network tab's Rewrite: its switch and the rules as typed (oe-proxy's {@code RewriteRules}
      * YAML), put in force by {@code proxy.Rewrite}.
@@ -229,6 +235,7 @@ public final class Settings {
     public ReverseProxy reverseProxy = new ReverseProxy();
     public SslProxy sslProxy = new SslProxy();
     public ExternalProxy externalProxy = new ExternalProxy();
+    public Blocking blocking = new Blocking();
     public Rewrite rewrite = new Rewrite();
     public Mcp mcp = new Mcp();
     public PresetList userAgentPresets = new PresetList();
@@ -261,6 +268,8 @@ public final class Settings {
         if (externalProxy == null) externalProxy = new ExternalProxy();
         if (externalProxy.server == null) externalProxy.server = "";
         if (externalProxy.bypass == null) externalProxy.bypass = "";
+        if (blocking == null) blocking = new Blocking();
+        if (blocking.hosts == null) blocking.hosts = "";
         if (rewrite == null) rewrite = new Rewrite();
         if (rewrite.rules == null) rewrite.rules = "";
         if (mcp == null) mcp = new Mcp();

@@ -4,6 +4,8 @@ import tricatch.oehostsapp.mcp.McpServer;
 import tricatch.oehostsapp.proxy.Ca;
 import tricatch.oehostsapp.proxy.DevDns;
 import tricatch.oehostsapp.proxy.ProxyRuntime;
+import tricatch.oehostsapp.proxy.Blocking;
+import tricatch.oehostsapp.proxy.HostList;
 import tricatch.oehostsapp.proxy.SslProxy;
 import tricatch.oehostsapp.proxy.SslRules;
 import tricatch.oehostsapp.store.Backup;
@@ -213,6 +215,7 @@ final class DataPage {
         if (replace == null) return;
         if (p.ca() && !importCa(title, b)) return;
         SslRules sslBefore = SslProxy.effective();
+        HostList blockedBefore = Blocking.effective();
         java.net.InetSocketAddress dnsBefore = DevDns.effective();
         if (p.data()) {
             boolean[] failed = {false};
@@ -236,6 +239,7 @@ final class DataPage {
         if (p.settings()) {
             // An overwrite can bring another domain list: put it in force like the SSL proxy dialog does.
             Thread.ofVirtual().name("ssl-proxy-apply").start(() -> SslProxy.apply(sslBefore));
+            Thread.ofVirtual().name("block-apply").start(() -> Blocking.apply(blockedBefore));
             // The switch stays as it was (Store.restoreParts), but the port may have changed.
             Thread.ofVirtual().name("mcp-restart").start(McpServer::restart);
             OeDialog.info(ctx, title, ctx.m("app.data.imported.reload"));

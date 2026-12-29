@@ -266,6 +266,13 @@ class StoreTest {
         assertTrue(target.data.settings.sslProxy.enabled);
         assertEquals("api.example.test", target.data.settings.sslProxy.domains);
 
+        // Blocked domains: the list comes along, the switch does not.
+        s.data.settings.blocking.enabled = true;
+        s.data.settings.blocking.hosts = "ads.test";
+        target.restoreParts(s.exportParts(false, false, true), false, false, true);
+        assertFalse(target.data.settings.blocking.enabled);
+        assertEquals("ads.test", target.data.settings.blocking.hosts);
+
         // The external proxy stays this PC's own, address and all.
         s.data.settings.externalProxy.enabled = true;
         s.data.settings.externalProxy.server = "elsewhere.test:8080";

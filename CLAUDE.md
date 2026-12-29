@@ -77,13 +77,19 @@ oeHostsApp is a standalone Java Swing (FlatLaf) desktop port of oeHub's oeHosts 
   - A backup never turns the switch on (`Store.restoreParts` keeps it).
 - The external proxy (`ExternalProxy`, `settings.externalProxy`, page id `external`) is the proxy both of the app's proxies connect through. Keep these properties (the owner's decisions, unless noted):
   - It applies to everything: what the proxy service relays (LittleProxy's chain manager, `ForwardProxy.chain`), decrypted domains (`SslProxy.route` names it in the `DefaultRoute`) and vhost backends (`ReverseProxyServer.setUpstreamProxyResolver`). All three ask `ExternalProxy` (`forHost`, `forBackend`): never add a second list or matcher.
-  - Direct without being listed: localhost, private addresses, names without a dot, hosts of the selected oeHosts profiles, and every name while the development DNS is in force. The last two do not hold for a vhost's backend, because oe-proxy uses neither for it (a `127.0.0.1 site` profile line together with the backend `https://site` is common). The rest is the exception list (`SslRules`' lines plus IP addresses).
+  - Direct without being listed: localhost, private addresses, names without a dot, hosts of the selected oeHosts profiles, and every name while the development DNS is in force. The last two do not hold for a vhost's backend, because oe-proxy uses neither for it (a `127.0.0.1 site` profile line together with the backend `https://site` is common). The rest is the exception list (`HostList`: `SslRules`' lines plus IP addresses).
   - Never look a name up in DNS to decide, and never fall back to a direct connection when the proxy fails.
   - The chain manager must always queue an entry (`FALLBACK_TO_DIRECT_CONNECTION` for a direct one): an empty queue is a 502 in LittleProxy. With a real entry LittleProxy resolves nothing, so `proxyToServerResolution*` are not called; `ForwardMonitor` reports such a tunnel in `connected()`.
   - No proxy login: no password is stored.
   - A change restarts the proxy service, and only a change does (`ExternalProxy.apply(before)`), hence the Apply button.
   - A backup restore keeps this PC's whole setting, address included, and there is no MCP change tool (`status` only reports it): either could redirect all traffic.
   - It needs the oe-proxy release after 0.4.0.
+- Blocked domains (`proxy.Blocking`, `settings.blocking`, `ui.BlockControls`): the proxy service answers a listed host's request or CONNECT with a 403 before connecting. Keep these properties:
+  - It is checked in the filter after `ClientAccess` and after the service's own pages, so neither can be blocked away; nothing but the proxy service checks it (a direct connection to the reverse proxy, `Resend` over HTTPS included, is not blocked).
+  - The list is a `proxy.HostList` (`SslRules`' lines plus IP addresses), shared with the external proxy's exceptions: no second matcher.
+  - A blocked request is recorded (`Failure.BLOCKED`), unlike what `ClientAccess` refuses.
+  - A change restarts the proxy service to close the open tunnels, and only a change does (`Blocking.apply(before)`); every path that changes the setting calls it.
+  - Its UI is on the Network tab only: a two-part navbar button, its dialog and the right-click item. A backup never turns the switch on. The MCP `status` reports it; there is no change tool.
 - Rewrite (`proxy.Rewrite`, `ui.RewriteControls`, `ui.RewriteDialog`) changes what oe-proxy relays: the SSL proxy's decrypted domains and the vhosts. Keep these properties (the owner's decisions):
   - The syntax, its check and the changes are oe-proxy's (`tricatch.oe.proxy.rewrite.RewriteRules`, applied in `PassRequestExecutor`/`PassResponseExecutor`). The app stores the YAML text (`settings.rewrite`), shows oe-proxy's problem codes through `app.rewrite.problem.<code>` messages, and edits the text for the screens and tools (`Rewrite.draft`, `withRule`, `withEnabled`, `withoutRule`, all unit-tested). Do not add a second parser or matcher in the app.
   - It replaced the vhost location's `header:` rules, which `Vhosts.problems` now refuses (`app.proxy.header.removed`).
@@ -95,7 +101,7 @@ oeHostsApp is a standalone Java Swing (FlatLaf) desktop port of oeHub's oeHosts 
   - A backup never turns the switch on (`Store.restoreParts` keeps it).
 - The Network tab shows both proxies: oe-proxy's events (`ProxyMonitor`) and what passes the proxy service (`ForwardMonitor`, hooked into `ForwardProxy`'s filters). Keep these properties:
   - It only observes: never change, delay or aggregate traffic for it, copy bytes without moving a buffer's indexes, and let no exception of it reach the proxy.
-  - What the service answers itself and what `ClientAccess` refuses is never recorded. Nothing recorded is saved to disk, except the HAR file a user asks for.
+  - What the service answers itself (except a blocked domain) and what `ClientAccess` refuses is never recorded. Nothing recorded is saved to disk, except the HAR file a user asks for.
   - A tunnel into the reverse proxy gets no row (its requests are the rows), unless it ended without a request seen (`DecryptedRequests`): that row is the only trace of a client that refuses the CA, do not drop it.
   - Stopping the capture stops recording and body collection in both monitors.
   - Events reach the event thread only through `MonitorTab`'s queue and timer; never `invokeLater` per event.
@@ -162,7 +168,7 @@ oeHostsApp is a standalone Java Swing (FlatLaf) desktop port of oeHub's oeHosts 
 
 ## Icons
 
-- Lucide SVGs live in `src/main/resources/icon/lucide/` (copied from oeHub) and are referenced by file name through `Ui.icon(name, size, color)`, which recolors them. To add one, copy the SVG from oeHub (or lucide.dev) into that folder. `lock-cog` and `lock-open-cog` are our own drawings in Lucide's style (24 grid, 2px round strokes), not upstream icons: keep the pair in step.
+- Lucide SVGs live in `src/main/resources/icon/lucide/` (copied from oeHub) and are referenced by file name through `Ui.icon(name, size, color)`, which recolors them. To add one, copy the SVG from oeHub (or lucide.dev) into that folder. `lock-cog`, `lock-open-cog` and `ban-cog` are our own drawings in Lucide's style (24 grid, 2px round strokes), not upstream icons: keep the pair in step.
 - Full-color images (Chrome, logo) are in `icon/` and loaded with `Ui.image`.
 
 ## Files and Data

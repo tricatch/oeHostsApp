@@ -45,7 +45,7 @@ public final class ForwardMonitor {
     /** A body is kept up to this size, as oe-proxy does for its events. */
     public static final int BODY_LIMIT = 1024 * 1024;
 
-    public enum Failure { DNS, CONNECT, TIMEOUT }
+    public enum Failure { DNS, CONNECT, TIMEOUT, BLOCKED }
 
     private static final Logger log = LoggerFactory.getLogger(ForwardMonitor.class);
     private static final AtomicLong IDS = new AtomicLong();
@@ -365,7 +365,7 @@ public final class ForwardMonitor {
             x.responseHeaders = List.copyOf(head);
             x.status = res.status().code();
             x.answeredAt = System.currentTimeMillis();
-            if (res.status().code() < 500) x.failure = null;
+            if (res.status().code() < 500 && x.failure != Failure.BLOCKED) x.failure = null;
             report();
         }
 
@@ -395,6 +395,11 @@ public final class ForwardMonitor {
             // Through the external proxy: nothing was resolved here, and it never ends at the reverse proxy.
             located = true;
             report();
+        }
+
+        /** The service refuses it itself ({@link Blocking}); its answer follows in {@link #proxyAnswered}. */
+        synchronized void blocked() {
+            x.failure = Failure.BLOCKED;
         }
 
         synchronized void failed(Failure why) {

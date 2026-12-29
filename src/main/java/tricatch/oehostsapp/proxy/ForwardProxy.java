@@ -128,6 +128,7 @@ public final class ForwardProxy {
         SslProxy.attach(s);
         DevDns.attach(s);
         ExternalProxy.attach(s);
+        Blocking.attach(s);
         int p;
         synchronized (s) {
             p = s.data.settings.fwdproxy.port;
@@ -240,7 +241,9 @@ public final class ForwardProxy {
                     if (t == null) {
                         seen = ForwardMonitor.observe(req, ctx);
                         if (seen != null) seen.requestPart(req); // a request that came in one piece
-                        return null;
+                        if (!Blocking.effective().matches(hostOf(req))) return null;
+                        if (seen != null) seen.blocked(); // LittleProxy then hands the answer to proxyToClientResponse
+                        return blocked(req);
                     }
                     if (req.method() == HttpMethod.CONNECT) return plain(req, 403, "forbidden\n");
                     return serve(req, t.path());
@@ -378,6 +381,11 @@ public final class ForwardProxy {
         // Tells another oeHostsApp importing a shared profile (hosts.UrlImport) which of the two it is.
         res.headers().set(ACCESS_HEADER, denied ? "denied" : "pending");
         return res;
+    }
+
+    private static HttpResponse blocked(HttpRequest req) {
+        Map<String, String> m = Messages.of(PhoneSetup.lang(req.headers().get(HttpHeaderNames.ACCEPT_LANGUAGE)));
+        return plain(req, 403, m.getOrDefault("app.block.page", "blocked") + "\n");
     }
 
     private static HttpResponse plain(HttpRequest req, int status, String body) {

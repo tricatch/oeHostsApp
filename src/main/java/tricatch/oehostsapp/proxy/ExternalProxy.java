@@ -11,12 +11,7 @@ import tricatch.oe.proxy.ReverseProxyServer;
 import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
-import java.net.UnknownHostException;
-import java.util.ArrayList;
-import java.util.HashSet;
-import java.util.List;
 import java.util.Locale;
-import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
@@ -28,7 +23,7 @@ import java.util.regex.Pattern;
  * <p>Connected to directly all the same:
  * <ul>
  *   <li>this PC, private and link-local IP addresses, and names without a dot;</li>
- *   <li>the exception list: {@link SslRules}' lines, or an IP address on a line;</li>
+ *   <li>the exception list: {@link HostList};</li>
  *   <li>a host whose address another setting gives: one in the selected oeHosts profiles, and every
  *   name while the development DNS is in force. Not for a vhost's backend, which uses neither.</li>
  * </ul>
@@ -41,7 +36,7 @@ import java.util.regex.Pattern;
 public final class ExternalProxy {
 
     /** What is in force; {@code proxy} is unresolved, null when off. */
-    public record Config(InetSocketAddress proxy, SslRules names, Set<String> addresses) {}
+    public record Config(InetSocketAddress proxy, HostList direct) {}
 
     /** Why a typed proxy address cannot be used. */
     public enum Problem {
@@ -51,7 +46,7 @@ public final class ExternalProxy {
         SELF
     }
 
-    static final Config OFF = new Config(null, SslRules.NONE, Set.of());
+    static final Config OFF = new Config(null, HostList.NONE);
 
     private static final Logger log = LoggerFactory.getLogger(ExternalProxy.class);
     private static final Pattern IPV4 = Pattern.compile("\\d{1,3}(\\.\\d{1,3}){3}");
@@ -96,7 +91,7 @@ public final class ExternalProxy {
             Problem p = problem(server, servicePort);
             // The screen does not store such an address; a hand-edited file or a port changed since can.
             if (p != null) log.warn("external proxy: the stored address cannot be used ({}); connecting directly", p);
-            else now = new Config(parseServer(server), SslRules.parse(bypass), addresses(bypass));
+            else now = new Config(parseServer(server), HostList.parse(bypass));
         }
         cached = new Cached(s, rev, now);
         return now;
@@ -131,14 +126,10 @@ public final class ExternalProxy {
     }
 
     private static boolean isDirect(Config c, String host) {
-        String h = host.toLowerCase(Locale.ROOT);
-        if (h.startsWith("[") && h.endsWith("]")) h = h.substring(1, h.length() - 1);
-        if (h.endsWith(".")) h = h.substring(0, h.length() - 1);
-        InetAddress ip = literal(h);
-        if (ip != null) return isLocal(ip) || c.addresses().contains(ip.getHostAddress());
-        if (h.indexOf('.') < 0 || h.endsWith(".localhost")) return true;
-        // SslRules takes TLS server names only; a name with an underscore still belongs to its *.parent.
-        return c.names().matches(h.replace('_', '-'));
+        String h = HostList.normalize(host);
+        InetAddress ip = HostList.literal(h);
+        if (ip != null ? isLocal(ip) : h.indexOf('.') < 0 || h.endsWith(".localhost")) return true;
+        return c.direct().matches(h);
     }
 
     private static boolean isLocal(InetAddress a) {
@@ -155,7 +146,7 @@ public final class ExternalProxy {
         if (a == null) return Problem.FORMAT;
         if (a.getPort() != servicePort && a.getPort() != ReverseProxyServer.getConfig().getHttps().getPort()) return null;
         String h = a.getHostString().toLowerCase(Locale.ROOT);
-        InetAddress ip = literal(h);
+        InetAddress ip = HostList.literal(h);
         boolean own = h.equals("localhost") || h.endsWith(".localhost")
                 || ip != null && (ip.isLoopbackAddress() || ip.isAnyLocalAddress() || Network.isOwnAddress(h));
         return own ? Problem.SELF : null;
@@ -178,9 +169,9 @@ public final class ExternalProxy {
         String host = t.substring(0, colon);
         if (host.startsWith("[") && host.endsWith("]")) {
             host = host.substring(1, host.length() - 1);
-            if (host.indexOf(':') < 0 || literal(host) == null) return null;
+            if (host.indexOf(':') < 0 || HostList.literal(host) == null) return null;
         } else if (IPV4.matcher(host).matches()) {
-            if (literal(host) == null) return null;
+            if (HostList.literal(host) == null) return null;
         } else if (host.length() > 253 || !NAME.matcher(host).matches() || host.contains("..")) {
             return null;
         }
@@ -191,41 +182,5 @@ public final class ExternalProxy {
     public static String describe(InetSocketAddress a) {
         String h = a.getHostString();
         return (h.indexOf(':') >= 0 ? "[" + h + "]" : h) + ":" + a.getPort();
-    }
-
-    /** Whether a line of the exception list can be saved: one of {@link SslRules}', or an IP address. */
-    public static boolean validException(String line) {
-        return SslRules.valid(line) || literal(line.strip()) != null;
-    }
-
-    /** The numbers (from 1) of the exception list's lines that cannot be saved. */
-    public static List<Integer> exceptionProblems(String text) {
-        List<Integer> out = new ArrayList<>();
-        String[] lines = text.split("\n", -1);
-        for (int i = 0; i < lines.length; i++) if (!validException(lines[i])) out.add(i + 1);
-        return out;
-    }
-
-    private static Set<String> addresses(String text) {
-        Set<String> out = new HashSet<>();
-        for (String line : text.split("\n")) {
-            InetAddress ip = literal(line.strip());
-            if (ip != null) out.add(ip.getHostAddress());
-        }
-        return Set.copyOf(out);
-    }
-
-    /** The address {@code s} is written as, or null when it is not an IP address; nothing is looked up. */
-    private static InetAddress literal(String s) {
-        if (IPV4.matcher(s).matches()) {
-            for (String part : s.split("\\.")) if (Integer.parseInt(part) > 255) return null;
-        } else if (s.indexOf(':') < 0 || !s.matches("[0-9a-fA-F:.]+")) {
-            return null;
-        }
-        try {
-            return InetAddress.getByName(s); // digits or a colon: never a name
-        } catch (UnknownHostException e) {
-            return null;
-        }
     }
 }
