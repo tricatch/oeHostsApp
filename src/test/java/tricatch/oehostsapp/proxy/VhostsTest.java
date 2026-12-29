@@ -71,6 +71,8 @@ class VhostsTest {
         assertTrue(Vhosts.isOrigin("https://stg.backend.foo.oe/"));
         assertTrue(Vhosts.isOrigin("http://[::1]:8080"));
         assertFalse(Vhosts.isOrigin("127.0.0.1:8080"));
+        assertFalse(Vhosts.isOrigin("http://127.0.0.1:99999"));
+        assertFalse(Vhosts.isOrigin("http://127.0.0.1:0"));
         assertFalse(Vhosts.isOrigin("http://a/b"));
         assertFalse(Vhosts.isOrigin("http://a?x=1"));
         for (String d : List.of("foo.oe", "localhost", "dev-1.foo.oe", "1.foo.oe", "a.b2")) {
