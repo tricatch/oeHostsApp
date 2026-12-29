@@ -113,6 +113,12 @@ public final class Rewrite {
                 .append("    method: [").append(method).append("]\n");
         if (body == null) {
             b.append("  # request:\n")
+                    .append("  #   url:\n")
+                    .append("  #     replace:\n")
+                    .append("  #       - { find: \"/v1/\", with: \"/v2/\" }\n")
+                    .append("  #   query:\n")
+                    .append("  #     - \"debug=1\"\n")
+                    .append("  #     - \"--token\"\n")
                     .append("  #   header:\n")
                     .append("  #     - \"X-Debug: 1\"\n")
                     .append("  #     - \"--Cookie\"\n")

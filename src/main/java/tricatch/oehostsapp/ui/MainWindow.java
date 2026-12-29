@@ -246,6 +246,7 @@ public final class MainWindow {
                 () -> RewriteWizard.show(ctx, null, tricatch.oehostsapp.proxy.NewRewriteRule.Action.MOCK),
                 () -> RewriteWizard.show(ctx, null, tricatch.oehostsapp.proxy.NewRewriteRule.Action.HEADER),
                 () -> RewriteWizard.show(ctx, null, tricatch.oehostsapp.proxy.NewRewriteRule.Action.DELAY),
+                () -> RewriteWizard.show(ctx, null, tricatch.oehostsapp.proxy.NewRewriteRule.Action.URL),
                 () -> PresetsDialog.show(ctx, true),
                 () -> TrayPanel.showForShot(false), () -> TrayPanel.showForShot(true), TrayPanel::showMenuForShot, MainWindow::askClose));
         if (notesShot != null) {

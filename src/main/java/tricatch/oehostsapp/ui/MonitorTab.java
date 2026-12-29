@@ -132,7 +132,7 @@ public final class MonitorTab extends JPanel {
         List<String> reqSent, resSent;
         /** The Rewrite rules that applied, in order, without repeats. */
         final java.util.LinkedHashSet<String> rewriteRules = new java.util.LinkedHashSet<>();
-        /** Why a rule's body was not sent ({@code RewriteRules.N_*}), or null. */
+        /** Why a rule's change was not made ({@code RewriteRules.N_*}), or null. */
         String rewriteNote;
         /** Rewrite answered the request itself: it never went upstream. */
         boolean mocked;
@@ -445,7 +445,7 @@ public final class MonitorTab extends JPanel {
     }
 
     private static Captured captured(Row r) {
-        return new Captured(r.forward, r.method, url(r), List.copyOf(r.reqShown()),
+        return new Captured(r.forward, r.method, sentUrl(r), List.copyOf(r.reqShown()),
                 r.reqSent == null ? null : List.copyOf(r.reqHeaders), r.reqBody,
                 Captured.missing(r.reqBody, r.reqHeaders, r.reqTooLarge, r.bodiesDropped),
                 r.code, List.copyOf(r.resShown()), r.resBody,
@@ -1043,13 +1043,14 @@ public final class MonitorTab extends JPanel {
             }
             case REQ_REWRITE -> {
                 r.reqSent = e.headers();
+                if (e.note() != null) r.rewriteNote = e.note();
                 r.rewriteRules.addAll(e.rules());
             }
             case RES_REWRITE -> {
                 r.resSent = e.headers();
                 r.code = statusCode(e.headers(), r.code);
                 r.rewriteRules.addAll(e.rules());
-                r.rewriteNote = e.note();
+                if (e.note() != null) r.rewriteNote = e.note();
                 if (e.mocked()) {
                     // No upstream response: the answer is the one Rewrite made.
                     r.mocked = true;
@@ -1273,6 +1274,7 @@ public final class MonitorTab extends JPanel {
         }
         if (x.rewritten()) {
             field(h, "app.monitor.detail.rewrite", String.join(", ", x.rewriteRules));
+            if (!sentUrl(x).equals(url(x))) field(h, "app.monitor.detail.rewrite.url", sentUrl(x));
             if (x.mocked) field(h, "app.monitor.detail.rewrite.mock", ctx.m("app.monitor.detail.rewrite.mock.value"));
             if (x.rewriteNote != null) field(h, "app.monitor.detail.rewrite.note", ctx.m("app.rewrite.note." + x.rewriteNote));
         }
@@ -1366,6 +1368,12 @@ public final class MonitorTab extends JPanel {
     /** The request's URL: as the proxy service was given it, or https for the reverse proxy's. */
     private static String url(Row x) {
         return x.forward ? x.url : "https://" + x.host + x.path;
+    }
+
+    /** {@link #url} as it went upstream: with the path and query Rewrite sent. */
+    private static String sentUrl(Row x) {
+        String[] line = x.forward || x.reqSent == null || x.reqSent.isEmpty() ? new String[0] : x.reqSent.get(0).split(" ", 3);
+        return line.length == 3 ? "https://" + x.host + line[1] : url(x);
     }
 
     private void setPanel(int i, String text, boolean empty) {

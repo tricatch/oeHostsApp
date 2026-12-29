@@ -11,7 +11,7 @@ import java.util.Set;
  * written into.
  *
  * @param forward     the proxy service relayed it (plain HTTP), else it passed oe-proxy (HTTPS)
- * @param url         the whole URL
+ * @param url         the whole URL, as it went to the server
  * @param request     the request as it went to the server: the request line, then {@code Name: value}
  * @param original    the request as it was received when Rewrite changed it, else null
  * @param requestBody as sent, still with its {@code Content-Encoding}; null for none or {@code missing}

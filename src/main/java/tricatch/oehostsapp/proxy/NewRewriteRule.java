@@ -17,17 +17,19 @@ import java.util.regex.Pattern;
  * @param method  the method it matches; blank for every method
  * @param action  what the rule does
  * @param side    whose headers {@link Action#HEADER} changes
- * @param headers header changes ({@link Action#HEADER}) or the mock answer's headers ({@link Action#MOCK})
+ * @param headers header changes ({@link Action#HEADER}), the mock answer's headers ({@link Action#MOCK}), or query
+ *                parameter changes ({@link Action#URL} without a body)
  * @param status  the status to send, as typed ({@link Action#STATUS}, {@link Action#MOCK}; blank for none with a mock)
  * @param delay   how long to hold the response back, in milliseconds as typed ({@link Action#DELAY}, {@link Action#MOCK};
  *                blank for none with a mock)
- * @param body    the body ({@link Action#RESPONSE_BODY}, {@link Action#REQUEST_BODY}, {@link Action#MOCK}; null for none with a mock)
+ * @param body    the body ({@link Action#RESPONSE_BODY}, {@link Action#REQUEST_BODY}, {@link Action#MOCK}; null for none with a mock), or the replacements in
+ *                the path and query ({@link Action#URL})
  */
 public record NewRewriteRule(String name, String host, String path, boolean below, String method,
                              Action action, Side side, List<Header> headers, String status, String delay, Body body) {
 
     /** The one thing a wizard-made rule does. */
-    public enum Action { RESPONSE_BODY, MOCK, HEADER, STATUS, DELAY, REQUEST_BODY }
+    public enum Action { RESPONSE_BODY, MOCK, HEADER, STATUS, DELAY, URL, REQUEST_BODY }
 
     public enum Side { REQUEST, RESPONSE }
 
@@ -36,6 +38,11 @@ public record NewRewriteRule(String name, String host, String path, boolean belo
         /** The header change as the rules write it: {@code "Name: value"} or {@code "--Name"}. */
         public String line() {
             return value == null ? "--" + name.strip() : name.strip() + ": " + value.strip();
+        }
+
+        /** The same as a query parameter change: {@code "name=value"} or {@code "--name"}. */
+        String queryLine() {
+            return value == null ? "--" + name.strip() : name.strip() + "=" + value.strip();
         }
     }
 
@@ -156,6 +163,11 @@ public record NewRewriteRule(String name, String host, String path, boolean belo
             case REQUEST_BODY -> body(b.append("  request:\n"), body);
             case STATUS -> number(b.append("  response:\n"), "status", status == null ? "" : status);
             case DELAY -> number(b.append("  response:\n"), "delay", delay == null ? "" : delay);
+            case URL -> {
+                b.append("  request:\n");
+                if (body != null) replaces(b.append("    url:\n"), body.replace());
+                else lines(b, "query", headers.stream().map(Header::queryLine).toList());
+            }
             case HEADER -> headers(b.append(side == Side.REQUEST ? "  request:\n" : "  response:\n"), headers);
             case MOCK -> {
                 b.append("  response:\n").append("    mock: true\n");
@@ -175,9 +187,22 @@ public record NewRewriteRule(String name, String host, String path, boolean belo
     }
 
     private static void headers(StringBuilder b, List<Header> headers) {
-        b.append("    header:\n");
-        if (headers.isEmpty()) b.append("      []\n");
-        for (Header h : headers) b.append("      - ").append(Rewrite.quote(h.line())).append('\n');
+        lines(b, "header", headers.stream().map(Header::line).toList());
+    }
+
+    private static void lines(StringBuilder b, String key, List<String> lines) {
+        b.append("    ").append(key).append(":\n");
+        if (lines.isEmpty()) b.append("      []\n");
+        for (String l : lines) b.append("      - ").append(Rewrite.quote(l)).append('\n');
+    }
+
+    private static void replaces(StringBuilder b, List<Replace> replaces) {
+        b.append("      replace:\n");
+        for (Replace r : replaces) {
+            b.append("        - find: ").append(Rewrite.quote(r.find())).append('\n')
+                    .append("          with: ").append(Rewrite.quote(r.with())).append('\n');
+            if (r.regex()) b.append("          regex: true\n");
+        }
     }
 
     private static void body(StringBuilder b, Body body) {
@@ -188,14 +213,7 @@ public record NewRewriteRule(String name, String host, String path, boolean belo
         }
         if (body.text() != null) b.append("      text: ").append(Rewrite.literal(body.text(), 8));
         if (body.file() != null) b.append("      file: ").append(Rewrite.quote(body.file().strip())).append('\n');
-        if (!body.replace().isEmpty()) {
-            b.append("      replace:\n");
-            for (Replace r : body.replace()) {
-                b.append("        - find: ").append(Rewrite.quote(r.find())).append('\n')
-                        .append("          with: ").append(Rewrite.quote(r.with())).append('\n');
-                if (r.regex()) b.append("          regex: true\n");
-            }
-        }
+        if (!body.replace().isEmpty()) replaces(b, body.replace());
         if (body.text() == null && body.file() == null && body.replace().isEmpty()) b.append("      {}\n");
     }
 }
