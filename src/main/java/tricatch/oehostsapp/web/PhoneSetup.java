@@ -110,7 +110,7 @@ public final class PhoneSetup {
         return b.append("</ol>").toString();
     }
 
-    private static String esc(String s) {
+    public static String esc(String s) {
         return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;");
     }
 }

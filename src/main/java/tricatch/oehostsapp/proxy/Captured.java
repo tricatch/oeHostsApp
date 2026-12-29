@@ -43,6 +43,14 @@ public record Captured(boolean forward, String method, String url,
         return dropped ? Missing.DROPPED : Missing.NOT_CAPTURED;
     }
 
+    /** The whole URL before Rewrite changed its path and query: the one a request sent again starts with. */
+    public String receivedUrl() {
+        if (original == null || original.isEmpty()) return url;
+        String[] line = original.get(0).split(" ", 3);
+        return line.length < 2 || !line[1].startsWith("/") ? url
+                : url.substring(0, url.indexOf("://") + 3) + authority() + line[1];
+    }
+
     /** The host and port of {@link #url} ({@code URI} refuses names with an underscore, and more a browser sends). */
     ForwardProxy.HostPort target() {
         return ForwardProxy.HostPort.parse(authority(), https() ? 443 : 80);

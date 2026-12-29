@@ -64,15 +64,7 @@ public record EditedRequest(String method, String url, String headers, String bo
             if (kept == null && h[0].equalsIgnoreCase("Content-Encoding")) continue; // sent as shown: not compressed
             headers.append(h[0]).append(": ").append(h[1]).append('\n');
         }
-        return new EditedRequest(x.method(), receivedUrl(x), headers.toString(), body, kept, crlf);
-    }
-
-    /** The URL before Rewrite changed its path; only a request that passed oe-proxy has one. */
-    private static String receivedUrl(Captured x) {
-        if (x.original() == null || x.original().isEmpty()) return x.url();
-        String[] line = x.original().get(0).split(" ", 3);
-        return line.length < 2 || !line[1].startsWith("/") ? x.url()
-                : x.url().substring(0, x.url().indexOf("://") + 3) + x.authority() + line[1];
+        return new EditedRequest(x.method(), x.receivedUrl(), headers.toString(), body, kept, crlf);
     }
 
     public EditedRequest with(String method, String url, String headers, String body) {

@@ -72,13 +72,18 @@ class ExternalProxyTest {
     }
 
     @Test
-    void refusesTheAppItself() {
+    void refusesTheAppItself() throws Exception {
         int https = ReverseProxyServer.getConfig().getHttps().getPort();
         for (String self : List.of("127.0.0.1:36980", "localhost:36980", "127.0.0.2:36980", "[::1]:36980", "0.0.0.0:36980", "127.0.0.1:" + https)) {
             assertEquals(ExternalProxy.Problem.SELF, ExternalProxy.problem(self, 36980), self);
         }
         assertNull(ExternalProxy.problem("127.0.0.1:8888", 36980), "another proxy on this PC");
         assertNull(ExternalProxy.problem("proxy.company.com:36980", 36980));
+        assertEquals(ExternalProxy.Problem.FORMAT, ExternalProxy.problem("127.1:36980", 36980));
+        String pc = java.net.InetAddress.getLocalHost().getHostName();
+        assertTrue(ExternalProxy.leadsHere(pc + ":36980", 36980), pc);
+        assertFalse(ExternalProxy.leadsHere(pc + ":8888", 36980), "another proxy on this PC");
+        assertFalse(ExternalProxy.leadsHere("nowhere.invalid:36980", 36980));
     }
 
     @Test

@@ -39,6 +39,13 @@ class BlockingTest {
         for (String yes : List.of("ads.test", "X.ads.test.", "my_x.ads.test", "10.0.0.1", "[2001:DB8::1]")) assertTrue(l.matches(yes), yes);
         for (String no : List.of("ok.ads.test", "bads.test", "10.0.0.2", "")) assertFalse(l.matches(no), no);
         assertTrue(l.excludes("ok.ads.test"));
+        HostList named = HostList.parse("my-api.test\n_dmarc.b_c.test");
+        assertTrue(named.matches("_dmarc.b_c.test"));
+        assertFalse(named.matches("my_api.test"), "another host than my-api.test");
+        HostList all = HostList.parse("*\n!ok.test\n!10.0.0.9\n!2001:DB8:0::9");
+        for (String yes : List.of("a.test", "10.0.0.1", "::1", "localhost", "my_x.test")) assertTrue(all.matches(yes), yes);
+        for (String no : List.of("ok.test", "10.0.0.9", "2001:db8::9", "")) assertFalse(all.matches(no), no);
+        for (String bad : List.of("*.10.0.0.1", "!*", "10.0.0.999", "a b", "a.1", "-a.test")) assertFalse(HostList.valid(bad), bad);
         assertTrue(HostList.parse("# nothing\n!a.test").isEmpty());
         assertTrue(HostList.parse("!a.test").excludes("a.test"));
         assertEquals(HostList.NONE, HostList.parse(""));
@@ -49,6 +56,8 @@ class BlockingTest {
         assertEquals("# mine\nb.test\na.test\n", HostList.with("# mine\nb.test", "A.test"));
         assertEquals("*.test\n", HostList.with("*.test\n", "a.test"));
         assertEquals("# mine\n*.a.test\n", HostList.without("# mine\n A.test \n*.a.test\na.test.", "a.test"));
+        assertEquals("", HostList.without("My_x.test", "my_x.test"));
+        assertEquals("!a.test\n", HostList.without("!a.test", "a.test"));
         assertEquals("a.test", Blocking.name("A.test:443"));
         assertEquals("2001:db8::1", Blocking.name("[2001:db8::1]:443"));
     }

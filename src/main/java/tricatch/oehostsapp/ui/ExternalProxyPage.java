@@ -62,25 +62,41 @@ final class ExternalProxyPage {
                 error(st, ctx.m("app.ssl.invalid", bad.get(0)));
                 return;
             }
-            ExternalProxy.Config before = ExternalProxy.effective();
-            if (!ctx.saveSettings(s -> {
-                s.externalProxy.enabled = enable;
-                s.externalProxy.server = address;
-                s.externalProxy.bypass = exceptions;
-            })) return;
+            int servicePort = ctx.settings(s -> s.fwdproxy.port);
             self[0].setEnabled(false);
             if (st.getClientProperty("flash") instanceof Timer t) t.stop();
             st.setForeground(Ui.MUTED);
             st.setText(ctx.m("app.ssl.applying"));
             Thread.ofVirtual().name("external-proxy-apply").start(() -> {
+                String failed = null;
+                boolean saved = false;
                 try {
+                    if (ExternalProxy.leadsHere(address, servicePort)) {
+                        failed = "app.settings.external.error.self";
+                        return;
+                    }
+                    ExternalProxy.Config before = ExternalProxy.effective();
+                    boolean[] stored = {false};
+                    SwingUtilities.invokeAndWait(() -> stored[0] = ctx.saveSettings(s -> {
+                        s.externalProxy.enabled = enable;
+                        s.externalProxy.server = address;
+                        s.externalProxy.bypass = exceptions;
+                    }));
+                    saved = stored[0];
+                    if (!saved) return;
                     ExternalProxy.apply(before);
+                    if (ForwardProxy.state() == ForwardProxy.State.FAILED) failed = "app.ssl.apply.failed";
+                } catch (InterruptedException | java.lang.reflect.InvocationTargetException e) {
+                    throw new IllegalStateException(e);
                 } finally {
+                    String error = failed;
+                    boolean done = saved;
                     SwingUtilities.invokeLater(() -> {
                         self[0].setEnabled(true);
                         refresh();
-                        if (ForwardProxy.state() == ForwardProxy.State.FAILED) error(st, ctx.m("app.ssl.apply.failed"));
-                        else ok(st, ctx.m("app.ssl.applied"));
+                        if (error != null) error(st, ctx.m(error));
+                        else if (done) ok(st, ctx.m("app.ssl.applied"));
+                        else st.setText(" "); // saveSettings said why
                     });
                 }
             });

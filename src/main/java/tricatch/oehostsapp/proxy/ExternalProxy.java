@@ -11,6 +11,7 @@ import tricatch.oe.proxy.ReverseProxyServer;
 import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.UnknownHostException;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
@@ -61,7 +62,10 @@ public final class ExternalProxy {
 
     private ExternalProxy() {}
 
-    /** Takes the settings from {@code s}; called whenever the proxy service starts. */
+    /**
+     * Takes the settings from {@code s}; called before the reverse proxy starts, so none of its
+     * requests goes out without asking, and whenever the proxy service starts.
+     */
     static void attach(Store s) {
         store = s;
         cached = null;
@@ -140,16 +144,38 @@ public final class ExternalProxy {
 
     // ── What is typed ───────────────────────────────────────────
 
-    /** Why {@code server} cannot be used while the proxy service has port {@code servicePort}, or null. */
+    /**
+     * Why {@code server} cannot be used while the proxy service has port {@code servicePort}, or null.
+     * Looks nothing up, so another name of this PC passes: {@link #leadsHere} finds that.
+     */
     public static Problem problem(String server, int servicePort) {
         InetSocketAddress a = parseServer(server);
         if (a == null) return Problem.FORMAT;
-        if (a.getPort() != servicePort && a.getPort() != ReverseProxyServer.getConfig().getHttps().getPort()) return null;
+        if (!isOwnPort(a, servicePort)) return null;
         String h = a.getHostString().toLowerCase(Locale.ROOT);
         InetAddress ip = HostList.literal(h);
         boolean own = h.equals("localhost") || h.endsWith(".localhost")
-                || ip != null && (ip.isLoopbackAddress() || ip.isAnyLocalAddress() || Network.isOwnAddress(h));
+                || ip != null && Network.isOwn(ip);
         return own ? Problem.SELF : null;
+    }
+
+    /**
+     * Whether {@code server} is this app's own proxy under a name of this PC. Another proxy on this PC,
+     * on a port of its own, is not. May look the name up: not on the event thread.
+     */
+    public static boolean leadsHere(String server, int servicePort) {
+        InetSocketAddress a = parseServer(server);
+        if (a == null || !isOwnPort(a, servicePort)) return false;
+        try {
+            for (InetAddress ip : InetAddress.getAllByName(a.getHostString())) if (Network.isOwn(ip)) return true;
+        } catch (UnknownHostException e) {
+            // not known here (now): not a name of this PC
+        }
+        return false;
+    }
+
+    private static boolean isOwnPort(InetSocketAddress a, int servicePort) {
+        return a.getPort() == servicePort || a.getPort() == ReverseProxyServer.getConfig().getHttps().getPort();
     }
 
     /**
@@ -172,7 +198,8 @@ public final class ExternalProxy {
             if (host.indexOf(':') < 0 || HostList.literal(host) == null) return null;
         } else if (IPV4.matcher(host).matches()) {
             if (HostList.literal(host) == null) return null;
-        } else if (host.length() > 253 || !NAME.matcher(host).matches() || host.contains("..")) {
+        } else if (host.length() > 253 || !NAME.matcher(host).matches() || host.contains("..") || host.matches("(.*\\.)?\\d+")) {
+            // The last: a short form of an IP address (127.1), which is no name.
             return null;
         }
         return InetSocketAddress.createUnresolved(host, port);

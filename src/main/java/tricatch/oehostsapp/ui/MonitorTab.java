@@ -471,7 +471,7 @@ public final class MonitorTab extends JPanel {
     /** Sends the request once more; the capture shows it as a new row. One that may change data is asked about. */
     private void resend(Captured x) {
         if (x.changesData() && !OeDialog.confirm(ctx, ctx.m("app.monitor.resend.title"),
-                ctx.m("app.monitor.resend.confirm", x.method(), x.url()))) return;
+                ctx.m("app.monitor.resend.confirm", x.method(), x.receivedUrl()))) return;
         send(x);
     }
 

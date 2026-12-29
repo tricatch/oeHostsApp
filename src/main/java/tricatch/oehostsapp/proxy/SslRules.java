@@ -36,11 +36,21 @@ public record SslRules(boolean all, Set<String> names, Set<String> below, Set<St
 
     /** The rules of {@code text}; invalid lines select nothing (the screen does not save them, see {@link #problems}). */
     public static SslRules parse(String text) {
+        return parse(text, SslRules::serverName);
+    }
+
+    /** What a list takes as a name: {@code typed} in the form it is compared in, or null; {@code below} after {@code *.}. */
+    interface Names {
+        String read(String typed, boolean below);
+    }
+
+    /** {@link #parse(String)} for a list that takes other names too ({@link HostList}). */
+    static SslRules parse(String text, Names reader) {
         if (text == null || text.isBlank()) return NONE;
         boolean all = false;
         Set<String> names = new HashSet<>(), below = new HashSet<>(), exceptNames = new HashSet<>(), exceptBelow = new HashSet<>();
         for (String line : text.split("\n")) {
-            Entry e = entry(line);
+            Entry e = entry(line, reader);
             if (e == null) continue;
             if (e.name() == null) all = true;
             else if (e.except()) (e.below() ? exceptBelow : exceptNames).add(e.name());
@@ -60,11 +70,15 @@ public record SslRules(boolean all, Set<String> names, Set<String> below, Set<St
 
     /** Whether a line can be saved: an entry, a comment or blank. */
     public static boolean valid(String line) {
-        String s = line.strip();
-        return s.isEmpty() || s.startsWith("#") || entry(s) != null;
+        return valid(line, SslRules::serverName);
     }
 
-    private static Entry entry(String line) {
+    static boolean valid(String line, Names reader) {
+        String s = line.strip();
+        return s.isEmpty() || s.startsWith("#") || entry(s, reader) != null;
+    }
+
+    private static Entry entry(String line, Names reader) {
         String s = line.strip();
         if (s.isEmpty() || s.startsWith("#")) return null;
         boolean except = s.startsWith("!");
@@ -72,15 +86,18 @@ public record SslRules(boolean all, Set<String> names, Set<String> below, Set<St
         if (s.equals("*")) return except ? null : new Entry(false, false, null);
         boolean below = s.startsWith("*.");
         if (below) s = s.substring(2);
-        String name;
+        String name = reader.read(s, below);
+        return name == null ? null : new Entry(except, below, name);
+    }
+
+    private static String serverName(String typed, boolean below) {
         try {
             // A name typed in Unicode is stored as browsers send it (punycode).
-            name = IDN.toASCII(s, IDN.USE_STD3_ASCII_RULES).toLowerCase(Locale.ROOT);
+            String name = withoutDot(IDN.toASCII(typed, IDN.USE_STD3_ASCII_RULES).toLowerCase(Locale.ROOT));
+            return canBeServerName(name) ? name : null;
         } catch (IllegalArgumentException e) {
             return null;
         }
-        name = withoutDot(name);
-        return canBeServerName(name) ? new Entry(except, below, name) : null;
     }
 
     /** Whether at least one domain can be selected. */
@@ -91,9 +108,17 @@ public record SslRules(boolean all, Set<String> names, Set<String> below, Set<St
     /** Whether {@code host} (as in a CONNECT) is selected. */
     public boolean matches(String host) {
         String h = normalize(host);
-        if (h == null) return false;
-        if (exceptNames.contains(h) || underAny(h, exceptBelow)) return false;
-        return all || names.contains(h) || underAny(h, below);
+        return h != null && selects(h);
+    }
+
+    /** {@link #matches} for a name already in the form the entries have. */
+    boolean selects(String h) {
+        return !leavesOut(h) && (all || names.contains(h) || underAny(h, below));
+    }
+
+    /** {@link #excludes} for a name already in the form the entries have. */
+    boolean leavesOut(String h) {
+        return exceptNames.contains(h) || underAny(h, exceptBelow);
     }
 
     /** {@code text} with {@code host} on a line of its own at the end, or as it is when that already selects it. */
@@ -110,7 +135,7 @@ public record SslRules(boolean all, Set<String> names, Set<String> below, Set<St
     /** Whether {@code host} is left out by a {@code !} line. */
     public boolean excludes(String host) {
         String h = normalize(host);
-        return h != null && (exceptNames.contains(h) || underAny(h, exceptBelow));
+        return h != null && leavesOut(h);
     }
 
     /** {@code host} in lower case without the trailing dot, or null when it cannot be a TLS server name. */

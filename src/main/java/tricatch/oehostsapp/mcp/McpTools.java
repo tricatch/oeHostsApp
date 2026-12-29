@@ -174,7 +174,8 @@ final class McpTools {
             + "deflate bodies are undone, up to 16 MB). request.url: {replace: [...]} edits the path and query as sent (percent-encoded; the host cannot change). "
             + "request.query, after it: a list of \"name=value\" (set, plain text) and \"--name\" (remove). mock: true answers without sending the request to the server "
             + "(status 200 unless given, empty body unless given). Every enabled rule that matches applies, in order; "
-            + "for status, delay and a whole body the last one wins.";
+            + "for status, delay and a whole body the last one wins. A rule that cannot work (a file that cannot be read, a "
+            + "$group that does not exist, a URL that does not start with /) makes the answer a 502 that says why.";
 
     // ── Rewrite ───────────────────────────────────────────────
 
