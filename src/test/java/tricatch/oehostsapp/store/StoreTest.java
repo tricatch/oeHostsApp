@@ -316,4 +316,26 @@ class StoreTest {
         // Saved: a new start reads it back.
         assertEquals("0.4.2", Store.open(dir.resolve("versions.json")).swapLastRunVersion("0.4.2"));
     }
+
+    @Test
+    void importsLeaveOutInvalidItemsAndKeepThisPcsDevices() throws Exception {
+        Store s = open();
+        s.data.settings.fwdproxy.devices.add(new Settings.Device("10.0.0.1", false, null, null));
+        com.fasterxml.jackson.databind.JsonNode backup = Store.MAPPER.readTree("""
+                {"hosts":[{"name":"good","content":"1.1.1.1 a.test"},{"id":"x","name":"bad","content":"oops"},null],
+                 "hostsFolders":[],
+                 "vhosts":[{"id":"v","name":"broken","content":"nothing: here","selected":true}],"vhostFolders":[],
+                 "settings":{"fwdproxy":{"devices":[{"ip":"10.0.0.1","allowed":true}]}}}""");
+
+        assertEquals(List.of("bad", "broken"), s.mergeParts(backup, true, true, true));
+        assertEquals(List.of("good"), s.list(Store.Kind.HOSTS).stream().map(i -> i.name).toList());
+        assertTrue(s.data.vhosts.isEmpty());
+
+        assertEquals(List.of("bad", "broken"), s.restoreParts(backup, true, true, true));
+        assertEquals(1, s.data.hosts.size());
+        assertNotNull(s.data.hosts.get(0).id, "an item without an id gets one");
+        assertTrue(s.data.vhosts.isEmpty());
+        assertEquals(1, s.data.settings.fwdproxy.devices.size());
+        assertFalse(s.data.settings.fwdproxy.devices.get(0).allowed, "a backup lets no device in");
+    }
 }

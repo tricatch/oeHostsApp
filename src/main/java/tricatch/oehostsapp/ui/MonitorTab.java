@@ -61,7 +61,7 @@ public final class MonitorTab extends JPanel {
     private static final String[] TABS = {"header", "cookie", "request", "response", "websocket"};
     /** The oldest rows are dropped beyond this, counted apart for content and tunnels so tunnels never push content out. */
     private static final int MAX_ROWS = 2000;
-    /** The oldest rows' bodies are dropped beyond this many bytes in all. */
+    /** The oldest rows' bodies and WebSocket messages are dropped beyond this many bytes in all. */
     private static final long MAX_BODY_BYTES = 96L * 1024 * 1024;
     private static final int FLUSH_MS = 120;
     /** An open tunnel's counters are repainted this often. */
@@ -101,9 +101,7 @@ public final class MonitorTab extends JPanel {
         List<String> reqHeaders = List.of(), resHeaders = List.of();
         byte[] reqBody, resBody;
         Integer code;
-        final List<String> ws = new ArrayList<>();
-        /** For each of {@link #ws}: whether the client sent it (else the server). */
-        final List<Boolean> wsSent = new ArrayList<>();
+        final FrameLog ws = new FrameLog();
 
         // Of the proxy service's rows only.
         boolean forward, tunnel, decryptedWithoutRequest, untracked;
@@ -885,8 +883,8 @@ public final class MonitorTab extends JPanel {
         if (f.find(String.join("\n", shown), deadline)) return true;
         if (original != null && f.find(String.join("\n", original), deadline)) return true;
         if (f.find(ProxyMonitor.bodyText(request ? r.reqBody : r.resBody, shown), deadline)) return true;
-        for (int i = 0; i < r.ws.size(); i++) {
-            if (r.wsSent.get(i) == request && f.find(r.ws.get(i), deadline)) return true;
+        for (int i = 0; i < r.ws.texts().size(); i++) {
+            if (r.ws.sent(i) == request && f.find(r.ws.texts().get(i), deadline)) return true;
         }
         return false;
     }
@@ -954,7 +952,7 @@ public final class MonitorTab extends JPanel {
                     r.reqTs, r.resTs, r.endTs, r.method, r.host, r.path, url(r), r.client, r.code,
                     r.failure == null ? null : r.failure.name().toLowerCase(java.util.Locale.ROOT),
                     List.copyOf(r.reqShown()), List.copyOf(r.resShown()), r.reqBody, r.resBody,
-                    r.reqTooLarge, r.resTooLarge, r.bodiesDropped, r.sent(), r.received(), List.copyOf(r.ws),
+                    r.reqTooLarge, r.resTooLarge, r.bodiesDropped, r.sent(), r.received(), List.copyOf(r.ws.texts()),
                     r.rewritten() ? new Traffic.Rewritten(List.copyOf(r.rewriteRules), r.rewriteNote, r.mocked,
                             r.reqSent == null || r.reqHeaders == null ? null : List.copyOf(r.reqHeaders),
                             r.resSent == null || r.resHeaders == null ? null : List.copyOf(r.resHeaders)) : null));
@@ -1097,9 +1095,10 @@ public final class MonitorTab extends JPanel {
             case WS_FRAME -> {
                 String text = e.body() == null ? "" : new String(e.body(), StandardCharsets.UTF_8);
                 boolean binary = e.opcode() != null && e.opcode() == 2;
-                r.wsSent.add("REQ".equals(e.wsDirection()));
+                long before = r.ws.bytes();
                 r.ws.add(TIME.format(new Date(e.timestamp())) + "  " + ("REQ".equals(e.wsDirection()) ? "→" : "←")
-                        + "  " + (binary ? ctx.m("app.monitor.binary.body", e.body() == null ? 0 : e.body().length) : text));
+                        + "  " + (binary ? ctx.m("app.monitor.binary.body", e.body() == null ? 0 : e.body().length) : text), "REQ".equals(e.wsDirection()));
+                bodyBytes += r.ws.bytes() - before;
             }
         }
     }
@@ -1158,7 +1157,7 @@ public final class MonitorTab extends JPanel {
             while (rows.get(i).tunnel != tunnel) i++;
             Row r = rows.remove(i);
             byRid.remove(r.rid);
-            bodyBytes -= r.bodyBytes;
+            bodyBytes -= r.bodyBytes + r.ws.bytes();
             if (tunnel) tunnelRows--;
             else contentRows--;
             int at = visible.indexOf(r);
@@ -1172,11 +1171,13 @@ public final class MonitorTab extends JPanel {
     private void trimBodies() {
         if (bodyBytes <= MAX_BODY_BYTES) return;
         for (Row r : rows) {
-            if (r.bodyBytes == 0) continue;
-            bodyBytes -= r.bodyBytes;
-            r.bodyBytes = 0;
-            r.reqBody = r.resBody = null;
-            r.bodiesDropped = true;
+            bodyBytes -= r.bodyBytes + r.ws.bytes();
+            r.ws.dropAll();
+            if (r.bodyBytes > 0) {
+                r.bodyBytes = 0;
+                r.reqBody = r.resBody = null;
+                r.bodiesDropped = true;
+            }
             if (bodyBytes <= MAX_BODY_BYTES) return;
         }
     }
@@ -1356,7 +1357,9 @@ public final class MonitorTab extends JPanel {
             setPanel(3, res != null ? res : ctx.m("monitor.detail.no.response"), res == null);
             showImage(RESPONSE_TAB, x.resBody, x.resShown());
         }
-        setPanel(4, x.ws.isEmpty() ? ctx.m("monitor.detail.ws.empty") : String.join("\n", x.ws), x.ws.isEmpty());
+        String dropped = x.ws.dropped() == 0 ? "" : ctx.m("app.monitor.ws.dropped", x.ws.dropped()) + "\n";
+        String frames = dropped + String.join("\n", x.ws.texts());
+        setPanel(4, frames.isEmpty() ? ctx.m("monitor.detail.ws.empty") : frames, frames.isEmpty());
     }
 
     /** Body for display: pretty text, a "N bytes (binary)" note, or null when there is none. */

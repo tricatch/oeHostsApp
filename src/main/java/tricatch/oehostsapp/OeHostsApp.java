@@ -55,7 +55,10 @@ public final class OeHostsApp {
                 // Everything after the command is the command's own.
                 command.add(args[i]);
             } else if ("--data".equals(args[i]) && i + 1 < args.length) {
-                dataDir = Path.of(args[++i]);
+                // Absolute, also in the arguments a restart (macOS respawn, self-update) passes on:
+                // it may run in another folder.
+                dataDir = Path.of(args[++i]).toAbsolutePath();
+                args[i] = dataDir.toString();
             } else if (!args[i].startsWith("-") || "--help".equals(args[i]) || "-h".equals(args[i])) {
                 command.add(args[i]);
             } else {

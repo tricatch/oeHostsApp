@@ -57,8 +57,10 @@ public final class ClientAccess {
     private static final Listeners listeners = new Listeners();
     private static final Map<String, Entry> decided = new LinkedHashMap<>();
     private static final Set<String> pending = ConcurrentHashMap.newKeySet();
-    /** Addresses already found to be this PC's own (or not), so the interfaces are not listed per request. */
-    private static final Map<InetAddress, Boolean> own = new ConcurrentHashMap<>();
+    /** How long {@link #own} is believed: this PC's addresses change (DHCP, another network). */
+    private static final long OWN_NANOS = 5_000_000_000L;
+    /** Addresses lately found to be this PC's own (or not), so the interfaces are not listed per request. */
+    private static final Map<InetAddress, Own> own = new ConcurrentHashMap<>();
     private static volatile Consumer<Request> asker;
     private static volatile Consumer<String> revoker;
     /** Where the answers are kept; null (tests, before start) keeps them in memory only. */
@@ -214,13 +216,22 @@ public final class ClientAccess {
 
     /** Loopback, or an address of one of this PC's network interfaces. */
     static boolean isThisPc(InetAddress a) {
-        if (a.isLoopbackAddress() || a.isAnyLocalAddress()) return true;
-        return own.computeIfAbsent(a, x -> {
+        return isThisPc(a, System.nanoTime(), x -> {
             try {
                 return NetworkInterface.getByInetAddress(x) != null;
             } catch (SocketException e) {
                 return false;
             }
         });
+    }
+
+    /** Whether an address was this PC's own at {@code at} ({@link System#nanoTime}). */
+    private record Own(boolean yes, long at) {}
+
+    /** {@link #isThisPc(InetAddress)} at {@code now}, asking {@code lookup} when the last answer is too old. */
+    static boolean isThisPc(InetAddress a, long now, java.util.function.Predicate<InetAddress> lookup) {
+        if (a.isLoopbackAddress() || a.isAnyLocalAddress()) return true;
+        return own.compute(a, (x, last) ->
+                last != null && now - last.at() < OWN_NANOS ? last : new Own(lookup.test(x), now)).yes();
     }
 }

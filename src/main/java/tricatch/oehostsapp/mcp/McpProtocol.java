@@ -109,9 +109,10 @@ final class McpProtocol {
             n.set("inputSchema", t.inputSchema());
             ObjectNode a = n.putObject("annotations");
             a.put("title", t.title());
-            a.put("readOnlyHint", true);
-            a.put("destructiveHint", false);
-            a.put("idempotentHint", true);
+            boolean reads = t.effect() == McpTools.Effect.READ;
+            a.put("readOnlyHint", reads);
+            a.put("destructiveHint", t.effect() == McpTools.Effect.LOSSY);
+            a.put("idempotentHint", reads);
             a.put("openWorldHint", false);
         }
         return r;

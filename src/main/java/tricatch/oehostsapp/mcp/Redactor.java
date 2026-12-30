@@ -31,7 +31,7 @@ import java.util.regex.Pattern;
  * <p>Hidden: every cookie value ({@code Cookie}, {@code Set-Cookie}), the credentials of
  * {@code Authorization}/{@code Proxy-Authorization}, any header, query parameter, form field or JSON
  * member whose name looks secret ({@link #sensitiveName}; everything under such a JSON member), and
- * anything shaped like a JWT wherever it appears. Matching by name is a heuristic: a secret under
+ * anything shaped like a JWT wherever it appears. URL fragments and WebSocket messages count too. Matching by name is a heuristic: a secret under
  * an innocent name passes.
  */
 final class Redactor {
@@ -40,6 +40,7 @@ final class Redactor {
             "(?i).*(token|secret|passw|pwd|auth|session|csrf|xsrf|api[-_]?key|apikey|credential|signature|cookie|jwt|bearer|private[-_]?key|otp|nonce).*");
     private static final Pattern SENSITIVE_EXACT = Pattern.compile("(?i)(sid|code|key|sig|pin|ssn|pass)");
     private static final Pattern JWT = Pattern.compile("eyJ[A-Za-z0-9_-]{4,}\\.[A-Za-z0-9_-]{4,}\\.[A-Za-z0-9_-]*");
+    private static final Pattern FRAME = Pattern.compile("(\\S+  [\u2192\u2190]  (?:\\d+(?=[\\[{]))?)(.*)", Pattern.DOTALL);
     private static final ObjectMapper JSON = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);
     private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -153,12 +154,29 @@ final class Redactor {
     /** A URL or path: secret-named query parameters hidden, JWTs anywhere hidden. */
     String url(String url) {
         if (url == null) return null;
-        int q = url.indexOf('?');
-        if (q < 0) return text(url);
-        int hash = url.indexOf('#', q);
-        String query = hash < 0 ? url.substring(q + 1) : url.substring(q + 1, hash);
-        String tail = hash < 0 ? "" : text(url.substring(hash));
-        return text(url.substring(0, q)) + "?" + form(query) + tail;
+        int hash = url.indexOf('#');
+        if (hash >= 0) return query(url.substring(0, hash)) + "#" + fragment(url.substring(hash + 1));
+        return query(url);
+    }
+
+    /** What follows a {@code ?} hidden as form fields, the rest as text. */
+    private String query(String s) {
+        int q = s.indexOf('?');
+        return q < 0 ? text(s) : text(s.substring(0, q)) + "?" + form(s.substring(q + 1));
+    }
+
+    /** A URL's fragment: {@code access_token=x&state=1} (an OAuth answer) or a page's own {@code /path?token=x}. */
+    private String fragment(String s) {
+        return s.indexOf('?') < 0 && s.indexOf('=') >= 0 ? form(s) : query(s);
+    }
+
+    /**
+     * A WebSocket message as the Network tab keeps it: the time and direction, then the text, hidden
+     * like a body without a Content-Type. Socket.IO's packet number in front of the JSON stays.
+     */
+    String frame(String line) {
+        Matcher m = FRAME.matcher(line);
+        return m.matches() ? m.group(1) + body(m.group(2), null) : body(line, null);
     }
 
     /** {@code a=1&password=x}: secret-named values hidden (by their decoded names). */

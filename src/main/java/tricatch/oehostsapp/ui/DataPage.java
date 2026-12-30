@@ -3,6 +3,7 @@ package tricatch.oehostsapp.ui;
 import tricatch.oehostsapp.mcp.McpServer;
 import tricatch.oehostsapp.proxy.Ca;
 import tricatch.oehostsapp.proxy.DevDns;
+import tricatch.oehostsapp.proxy.ForwardProxy;
 import tricatch.oehostsapp.proxy.ProxyRuntime;
 import tricatch.oehostsapp.proxy.Blocking;
 import tricatch.oehostsapp.proxy.HostList;
@@ -217,12 +218,14 @@ final class DataPage {
         SslRules sslBefore = SslProxy.effective();
         HostList blockedBefore = Blocking.effective();
         java.net.InetSocketAddress dnsBefore = DevDns.effective();
+        int portBefore = ctx.settings(st -> st.fwdproxy.port);
+        List<String> skipped = new ArrayList<>();
         if (p.data()) {
             boolean[] failed = {false};
             boolean saved = ctx.storeRun(s -> {
                 try {
-                    if (replace) s.restoreParts(b.data(), p.hosts(), p.vhosts(), p.settings());
-                    else s.mergeParts(b.data(), p.hosts(), p.vhosts(), p.settings());
+                    skipped.addAll(replace ? s.restoreParts(b.data(), p.hosts(), p.vhosts(), p.settings())
+                            : s.mergeParts(b.data(), p.hosts(), p.vhosts(), p.settings()));
                 } catch (IOException e) {
                     failed[0] = true;
                 }
@@ -242,12 +245,21 @@ final class DataPage {
             Thread.ofVirtual().name("block-apply").start(() -> Blocking.apply(blockedBefore));
             // The switch stays as it was (Store.restoreParts), but the port may have changed.
             Thread.ofVirtual().name("mcp-restart").start(McpServer::restart);
-            OeDialog.info(ctx, title, ctx.m("app.data.imported.reload"));
+            if (ctx.settings(st -> st.fwdproxy.port) != portBefore) {
+                Thread.ofVirtual().name("fwdproxy-restart").start(ForwardProxy::restart);
+            }
+            OeDialog.info(ctx, title, ctx.m("app.data.imported.reload") + skippedNote(skipped));
             tab.host().relaunch();
         } else {
             tab.host().reloadAll();
-            ctx.toast(ctx.m("app.data.imported"));
+            if (skipped.isEmpty()) ctx.toast(ctx.m("app.data.imported"));
+            else OeDialog.info(ctx, title, ctx.m("app.data.imported") + skippedNote(skipped));
         }
+    }
+
+    /** The line that names the items an import left out (invalid content); empty when there is none. */
+    private String skippedNote(List<String> names) {
+        return names.isEmpty() ? "" : "\n" + ctx.m("app.data.import.skipped", String.join(", ", names));
     }
 
     /** Replaces the CA with the backup's; false (after a message) when the pair is refused. */

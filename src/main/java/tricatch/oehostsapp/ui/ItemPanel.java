@@ -563,7 +563,8 @@ final class ItemPanel {
     /**
      * Shows a change made outside the screen (the AI tools): draws the list again and keeps the open
      * item open while it exists, reloading the editor only when its stored text differs from what
-     * the editor shows (so the caret stays put otherwise). The pending edit is saved first.
+     * the editor shows (so the caret stays put otherwise). The pending edit is saved first; one that
+     * cannot be saved (a half-typed line) stays in the editor unless this very item was changed.
      */
     void reloadFromStore() {
         autosave.flush();
@@ -572,7 +573,7 @@ final class ItemPanel {
         Store.Item it = id == null ? null : ctx.read(() -> ctx.rawStore().find(spec.kind(), id));
         if (it == null) {
             openFirst();
-        } else if (!it.content.equals(editor.getText())) {
+        } else if (!it.content.equals(editor.getText()) && !autosave.basedOn(it.content)) {
             activate(it.id);
         } else {
             active = it;

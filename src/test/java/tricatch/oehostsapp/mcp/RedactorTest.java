@@ -72,4 +72,19 @@ class RedactorTest {
         assertEquals("token is " + r.tag(jwt) + "!", r.body("token is " + jwt + "!", "text/plain"));
         assertEquals("not json {", r.body("not json {", "application/json"));
     }
+
+    @Test
+    void fragmentsAndWebSocketMessagesHideSecrets() {
+        assertEquals("https://app.test/cb#access_token=" + r.tag("abc") + "&state=1", r.url("https://app.test/cb#access_token=abc&state=1"));
+        assertEquals("https://app.test/?token=" + r.tag("q") + "#/in?token=" + r.tag("abc"), r.url("https://app.test/?token=q#/in?token=abc"));
+        assertEquals("https://app.test/a#top", r.url("https://app.test/a#top"));
+
+        String json = r.frame("10:00:00.000  \u2192  {\"password\":\"pw\",\"n\":1}");
+        assertTrue(json.startsWith("10:00:00.000  \u2192  {"), json);
+        assertTrue(json.contains(r.tag("pw")) && !json.contains("\"pw\""), json);
+        String io = r.frame("10:00:00.000  \u2190  42[\"login\",{\"token\":\"tk\"}]");
+        assertTrue(io.startsWith("10:00:00.000  \u2190  42["), io);
+        assertTrue(io.contains(r.tag("tk")) && !io.contains("\"tk\""), io);
+        assertEquals("10:00:00.000  \u2190  hello", r.frame("10:00:00.000  \u2190  hello"));
+    }
 }

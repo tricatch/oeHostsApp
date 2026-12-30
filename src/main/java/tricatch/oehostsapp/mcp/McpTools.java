@@ -53,8 +53,15 @@ final class McpTools {
 
     private static final JsonNodeFactory JSON = JsonNodeFactory.instance;
 
+    /**
+     * What a call can do, for the hints of {@code tools/list}: a client may skip its own question for a
+     * tool that only reads. {@code LOSSY}: it deletes or overwrites something, or cuts connections.
+     */
+    enum Effect { READ, CHANGE, LOSSY }
+
     /** A tool's definition for {@code tools/list} and what it does for {@code tools/call}. */
-    record Tool(String name, String title, String description, ObjectNode inputSchema, Function<JsonNode, JsonNode> run) {}
+    record Tool(String name, String title, String description, ObjectNode inputSchema, Effect effect,
+                Function<JsonNode, JsonNode> run) {}
 
     /** A call that cannot be answered as asked (missing argument, unknown id): reported with {@code isError}. */
     static final class ToolError extends RuntimeException {
@@ -394,8 +401,19 @@ final class McpTools {
         return name == null ? null : tools.get(name);
     }
 
+    /** A tool that only reads. */
     private void add(String name, String title, String description, ObjectNode schema, Function<JsonNode, JsonNode> run) {
-        tools.put(name, new Tool(name, title, description, schema, run));
+        tools.put(name, new Tool(name, title, description, schema, Effect.READ, run));
+    }
+
+    /** A tool that adds something or changes a state that is as easily changed back. */
+    private void addChange(String name, String title, String description, ObjectNode schema, Function<JsonNode, JsonNode> run) {
+        tools.put(name, new Tool(name, title, description, schema, Effect.CHANGE, run));
+    }
+
+    /** A tool that deletes or overwrites something, or cuts connections. */
+    private void addLossy(String name, String title, String description, ObjectNode schema, Function<JsonNode, JsonNode> run) {
+        tools.put(name, new Tool(name, title, description, schema, Effect.LOSSY, run));
     }
 
     // ── Tools ─────────────────────────────────────────────────
@@ -536,50 +554,50 @@ final class McpTools {
             String noun = h ? "oeHosts profile" : "oeProxy virtual host";
             String base = h ? "hosts_profile" : "vhost";
             String format = h ? "\"IP host\" lines (# for comments)" : "YAML routes, as get_vhost returns them";
-            add("create_" + base, "Create an " + noun,
+            addChange("create_" + base, "Create an " + noun,
                     "Creates an " + noun + " at the end of the list (or of a folder), not selected. The content is "
                             + format + "; content with problems is refused (" + (h ? "invalid lines" : "the problems get_vhost reports")
                             + "). A taken name gets a \" (2)\" suffix. Returns the new entry with its id.",
                     new Schema().text("name", "The name.", true).raw("content", "The content (default: empty).", false)
                             .text("folderId", "A folder id from the list tool (default: the root).", false).build(),
                     a -> create(kind, a));
-            add("update_" + base, "Change an " + noun,
+            addLossy("update_" + base, "Change an " + noun,
                     "Replaces the content and/or the name of an " + noun + ". Content with problems is refused. "
                             + "The app's editor shows the change at once.",
                     new Schema().text("id", "The id.", true).raw("content", "The new full content.", false)
                             .text("name", "The new name (unique within its folder).", false).build(),
                     a -> update(kind, a));
-            add("delete_" + base, "Delete an " + noun, "Deletes an " + noun + ". This cannot be undone.",
+            addLossy("delete_" + base, "Delete an " + noun, "Deletes an " + noun + ". This cannot be undone.",
                     new Schema().text("id", "The id.", true).build(), a -> delete(kind, a));
-            add("select_" + base, "Turn an " + noun + " on or off",
+            addChange("select_" + base, "Turn an " + noun + " on or off",
                     "Turns an " + noun + " on (in force" + (h ? " for the proxy, the Chrome launcher and oeHosts-Agent" : " in the reverse proxy")
                             + ") or off. One with problems cannot be turned on.",
                     new Schema().text("id", "The id.", true).bool("selected", "true to turn it on, false to turn it off.", true).build(),
                     a -> select(kind, a));
-            add("move_" + base, "Move an " + noun,
+            addChange("move_" + base, "Move an " + noun,
                     "Moves an " + noun + " into a folder (placed last) or, without folderId, to the root.",
                     new Schema().text("id", "The id.", true).text("folderId", "The folder id (omit for the root).", false).build(),
                     a -> move(kind, a));
         }
-        add("share_hosts_profile", "Share an oeHosts profile by URL",
+        addChange("share_hosts_profile", "Share an oeHosts profile by URL",
                 "Turns sharing of an oeHosts profile on or off: a shared profile is served as a hosts file by the proxy "
                         + "service, for hosts managers with remote sources.",
                 new Schema().text("id", "The profile id.", true).bool("shared", "true to share, false to stop.", true).build(),
                 this::share);
-        add("create_folder", "Create a folder",
+        addChange("create_folder", "Create a folder",
                 "Creates a folder in the oeHosts or the oeProxy list. Returns its id.",
                 new Schema().choice("kind", "Which list.", true, HOSTS_KIND, VHOSTS_KIND).text("name", "The folder name (unique).", true).build(),
                 this::createFolder);
-        add("rename_folder", "Rename a folder", "Renames a folder of the oeHosts or the oeProxy list.",
+        addChange("rename_folder", "Rename a folder", "Renames a folder of the oeHosts or the oeProxy list.",
                 new Schema().choice("kind", "Which list.", true, HOSTS_KIND, VHOSTS_KIND).text("id", "The folder id.", true)
                         .text("name", "The new name (unique).", true).build(),
                 this::renameFolder);
-        add("delete_folder", "Delete a folder",
+        addLossy("delete_folder", "Delete a folder",
                 "Deletes a folder; its entries move to the root (a taken name gets a \" (n)\" suffix).",
                 new Schema().choice("kind", "Which list.", true, HOSTS_KIND, VHOSTS_KIND).text("id", "The folder id.", true).build(),
                 this::deleteFolder);
 
-        add("launch_chrome", "Launch Chrome",
+        addLossy("launch_chrome", "Launch Chrome",
                 "Starts Chrome on this PC. mode \"as_set\": with the launcher's options and the selected oeHosts profiles, "
                         + "as the \"Chrome + options\" button; \"default\": the default profile with no options; "
                         + "\"user_data_dir\": the launcher's --user-data-dir with no other option. When a Chrome on the same "
@@ -589,40 +607,40 @@ final class McpTools {
                         .bool("closeRunning", "Close a running Chrome on the same profile first (default false).", false).build(),
                 this::launchChrome);
 
-        add("set_ssl_proxy", "Change the SSL proxy",
+        addLossy("set_ssl_proxy", "Change the SSL proxy",
                 "Turns HTTPS decryption on or off and/or replaces its domain list (one per line: api.example.com, "
                         + "*.example.com, * for all, !domain to leave out, # comments). Invalid lines are refused. Changing what "
                         + "is decrypted restarts the proxy service, which drops its open connections. Decrypted traffic, logins "
                         + "and cookies included, shows in the Network tab.",
                 new Schema().bool("enabled", "true to decrypt, false to stop.", false).raw("domains", "The new domain list.", false).build(),
                 this::setSslProxy);
-        add("set_rewrite", "Change Rewrite",
+        addLossy("set_rewrite", "Change Rewrite",
                 "Turns Rewrite on or off and/or replaces its rules (the YAML document get_rewrite returns). Rules with "
                         + "problems are refused. The rules apply at once to requests through the reverse proxy (vhosts and "
                         + "domains the SSL proxy decrypts), from every device using the proxy. " + REWRITE_SYNTAX,
                 new Schema().bool("enabled", "true to turn Rewrite on, false to turn it off.", false)
                         .raw("rules", "The new rules: the whole YAML document.", false).build(),
                 this::setRewrite);
-        add("add_rewrite_rule", "Add a Rewrite rule",
+        addChange("add_rewrite_rule", "Add a Rewrite rule",
                 "Appends one rule (a YAML list item, \"- name: ...\") to the end of the Rewrite rules. The rules with it "
                         + "must have no problems. Rewrite's own switch is left as it is (set_rewrite turns it on). " + REWRITE_SYNTAX,
                 new Schema().raw("rule", "The rule, as a YAML list item.", true).build(),
                 this::addRewriteRule);
-        add("set_rewrite_rule_enabled", "Turn a Rewrite rule on or off",
+        addChange("set_rewrite_rule_enabled", "Turn a Rewrite rule on or off",
                 "Writes enabled: true/false into one rule of the Rewrite rules (its index from get_rewrite). A rule written "
                         + "in flow style ({ ... } on one line) cannot be changed this way: use set_rewrite.",
                 new Schema().integer("index", "The rule's index from get_rewrite (0 = the first).", true)
                         .bool("enabled", "true to turn it on, false to turn it off.", true).build(),
                 this::setRewriteRuleEnabled);
-        add("delete_rewrite_rule", "Delete a Rewrite rule",
+        addLossy("delete_rewrite_rule", "Delete a Rewrite rule",
                 "Removes one rule (its index from get_rewrite) from the Rewrite rules, leaving the others as written. "
                         + "Not possible while the rules have problems or are one flow-style list: use set_rewrite.",
                 new Schema().integer("index", "The rule's index from get_rewrite (0 = the first).", true).build(),
                 this::deleteRewriteRule);
-        add("set_capture", "Start or stop the Network capture",
+        addChange("set_capture", "Start or stop the Network capture",
                 "Starts or stops recording in the Network tab (both proxies).",
                 new Schema().bool("capturing", "true to record, false to stop.", true).build(), this::setCapture);
-        add("clear_traffic", "Clear the Network tab", "Removes every captured row from the Network tab.",
+        addLossy("clear_traffic", "Clear the Network tab", "Removes every captured row from the Network tab.",
                 schema(), a -> clearTraffic());
         add("get_search", "Read the Network tab's search",
                 "Returns the search of the Network tab: its conditions, joined all by AND or all by OR, what the user "
@@ -632,7 +650,7 @@ final class McpTools {
                         + "single conditions entered. " + SEARCH_HELP + " Offered only while the user has turned on Network "
                         + "traffic for AI tools.",
                 schema(), a -> getSearch());
-        add("set_search", "Change the Network tab's search",
+        addChange("set_search", "Change the Network tab's search",
                 "Replaces the conditions of the Network tab's search, and drops what the user was typing in its field. "
                         + "The rows shown then are the SSL proxy's rows that match. No conditions clear the search. Give "
                         + "historyId (from get_search) alone to use a saved search again. The search is saved in its "
@@ -645,7 +663,7 @@ final class McpTools {
                         .build(),
                 this::setSearch);
 
-        add("set_launcher_options", "Change the Chrome launcher's options",
+        addLossy("set_launcher_options", "Change the Chrome launcher's options",
                 "Changes the Chrome launcher's options (only the ones given). hostResolverRules and proxyServer cannot both "
                         + "be on. openUrl must start with http://, https://, about: or chrome://. devDns (with proxyServer on and "
                         + "devDnsServer set) makes the proxy service resolve hosts the selected profiles do not list through that "
@@ -662,20 +680,20 @@ final class McpTools {
                         .bool("devDns", "Resolve through the development DNS server only (needs proxyServer).", false)
                         .raw("devDnsServer", "The development DNS server: IP or IP:port (port 53 by default), or empty.", false).build(),
                 this::setLauncherOptions);
-        add("set_presets", "Replace a preset list",
+        addLossy("set_presets", "Replace a preset list",
                 "Replaces the User-Agent or the Open URL presets of the launcher with an editor text: one \"name | value\" "
                         + "per line, # for comments. Malformed lines are kept in the text but offer nothing.",
                 new Schema().choice("list", "Which presets.", true, "user_agent", "open_url").raw("text", "The new editor text.", true).build(),
                 this::setPresets);
-        add("set_proxy_service_port", "Change the proxy service port",
+        addLossy("set_proxy_service_port", "Change the proxy service port",
                 "Saves the proxy service's port (1-65535) and restarts it there. Shared hosts URLs, the Active-Hosts URL and "
                         + "devices set to this proxy use the port, so they need the new one.",
                 new Schema().integer("port", "The port.", true).build(), this::setProxyPort);
-        add("set_reverse_proxy_bind", "Change where the reverse proxy listens",
+        addLossy("set_reverse_proxy_bind", "Change where the reverse proxy listens",
                 "Saves the reverse proxy's binding and restarts it: \"127.0.0.1\" (this PC only), \"0.0.0.0\" (every network) "
                         + "or one of this PC's IPv4 addresses (get_settings lists them).",
                 new Schema().text("bind", "The address.", true).build(), this::setReverseProxyBind);
-        add("restart_service", "Restart a service",
+        addLossy("restart_service", "Restart a service",
                 "Restarts the reverse proxy or the proxy service (open connections are dropped).",
                 new Schema().choice("service", "Which service.", true, "reverse_proxy", "proxy_service").build(),
                 this::restartService);
@@ -1349,7 +1367,7 @@ final class McpTools {
             List<String> frames = e.websocket();
             if (frames.size() > MAX_WS_FRAMES) n.put("websocketOmitted", frames.size() - MAX_WS_FRAMES);
             for (String f : frames.subList(Math.max(0, frames.size() - MAX_WS_FRAMES), frames.size())) {
-                ws.add(cut(redactor.text(f), MAX_BODY_CHARS));
+                ws.add(cut(redactor.frame(f), MAX_BODY_CHARS));
             }
         }
         n.put("untrusted", UNTRUSTED);

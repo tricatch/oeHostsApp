@@ -1,6 +1,8 @@
 package tricatch.oehostsapp.store;
 
 import tricatch.oehostsapp.Listeners;
+import tricatch.oehostsapp.hosts.HostsRules;
+import tricatch.oehostsapp.proxy.Vhosts;
 
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -645,17 +647,24 @@ public final class Store {
     /**
      * Replaces the chosen parts (see {@link #exportParts}) with those of a backup's {@code data.json},
      * and saves. The SSL proxy's and the MCP server's switches stay as they are here: decryption and
-     * access for AI tools are decided at this PC, not by a file. So is the external proxy, address included.
+     * access for AI tools are decided at this PC, not by a file. So are the external proxy, address
+     * included, and the devices allowed to use the proxy service. Returns the names of the items left
+     * out because their content has problems ({@link #usable}).
      */
-    public void restoreParts(JsonNode json, boolean hosts, boolean vhosts, boolean settings) throws IOException {
+    public List<String> restoreParts(JsonNode json, boolean hosts, boolean vhosts, boolean settings) throws IOException {
         Data from = parse(json);
+        List<String> skipped = new ArrayList<>();
         if (hosts) {
+            from.hosts = usable(Kind.HOSTS, from.hosts, skipped);
+            withIds(from.hosts, from.hostsFolders);
             data.hosts = from.hosts;
             data.hostsFolders = from.hostsFolders;
             from.launcher.devDns = data.launcher.devDns; // a backup never turns the development DNS on
             data.launcher = from.launcher;
         }
         if (vhosts) {
+            from.vhosts = usable(Kind.VHOSTS, from.vhosts, skipped);
+            withIds(from.vhosts, from.vhostFolders);
             data.vhosts = from.vhosts;
             data.vhostFolders = from.vhostFolders;
         }
@@ -665,33 +674,69 @@ public final class Store {
             from.settings.blocking.enabled = data.settings.blocking.enabled; // nor blocking
             // Which way this PC gets out depends on its network, and a file must not redirect its traffic.
             from.settings.externalProxy = data.settings.externalProxy;
+            // An address allowed on another PC or network may be anyone's here.
+            from.settings.fwdproxy.devices = data.settings.fwdproxy.devices;
             from.settings.mcp.enabled = data.settings.mcp.enabled;
             from.settings.mcp.traffic = data.settings.mcp.traffic;
             data.settings = from.settings;
         }
         save();
+        return skipped;
+    }
+
+    /**
+     * The items of a file that may be stored: content the editors would refuse is left out, its name
+     * added to {@code skipped}. Missing names and contents become empty.
+     */
+    private static List<Item> usable(Kind kind, List<Item> items, List<String> skipped) {
+        List<Item> out = new ArrayList<>();
+        for (Item i : items) {
+            if (i == null) continue;
+            if (i.name == null) i.name = "";
+            if (i.content == null) i.content = "";
+            boolean ok = kind == Kind.HOSTS ? HostsRules.problems(i.content).isEmpty() : Vhosts.problems(i.content).isEmpty();
+            if (ok) out.add(i);
+            else skipped.add(i.name);
+        }
+        return out;
+    }
+
+    /** Gives items and folders of a file an id where theirs is missing or repeated. */
+    private static void withIds(List<Item> items, List<Folder> folders) {
+        folders.removeIf(Objects::isNull);
+        Set<String> seen = new HashSet<>();
+        for (Folder f : folders) {
+            if (f.name == null) f.name = "";
+            if (f.id == null || f.id.isBlank() || !seen.add(f.id)) f.id = newId();
+        }
+        seen.clear();
+        for (Item i : items) if (i.id == null || i.id.isBlank() || !seen.add(i.id)) i.id = newId();
     }
 
     /**
      * Adds the chosen parts of a backup's {@code data.json} to what is stored, keeping everything
      * already there: items are added (a taken name gets a " (n)" suffix) into folders matched by
      * name, and settings only gain the presets they lack. The launcher options and the other
-     * settings stay as they are. Saves once at the end.
+     * settings stay as they are. Saves once at the end. Returns the names of the items left out
+     * because their content has problems ({@link #usable}).
      */
-    public void mergeParts(JsonNode json, boolean hosts, boolean vhosts, boolean settings) throws IOException {
+    public List<String> mergeParts(JsonNode json, boolean hosts, boolean vhosts, boolean settings) throws IOException {
         Data from = parse(json);
-        if (hosts) mergeItems(Kind.HOSTS, from.hosts, from.hostsFolders);
-        if (vhosts) mergeItems(Kind.VHOSTS, from.vhosts, from.vhostFolders);
+        List<String> skipped = new ArrayList<>();
+        if (hosts) mergeItems(Kind.HOSTS, usable(Kind.HOSTS, from.hosts, skipped), from.hostsFolders);
+        if (vhosts) mergeItems(Kind.VHOSTS, usable(Kind.VHOSTS, from.vhosts, skipped), from.vhostFolders);
         if (settings) {
             data.settings.userAgentPresets.merge(from.settings.userAgentPresets.items);
             data.settings.openUrlPresets.merge(from.settings.openUrlPresets.items);
         }
         save();
+        return skipped;
     }
 
     private void mergeItems(Kind kind, List<Item> add, List<Folder> addFolders) {
         Map<String, String> folderNames = new HashMap<>();
         List<Folder> srcFolders = new ArrayList<>(addFolders);
+        srcFolders.removeIf(Objects::isNull);
         srcFolders.sort(Comparator.comparingLong(f -> f.sortOrder));
         for (Folder f : srcFolders) {
             if (f.id == null || f.name == null || f.name.isBlank()) continue;
@@ -700,11 +745,11 @@ public final class Store {
         List<Item> src = new ArrayList<>(add);
         src.sort(Comparator.comparingLong(i -> i.sortOrder));
         for (Item it : src) {
-            String name = it.name == null ? "" : it.name.strip();
+            String name = it.name.strip();
             if (name.isEmpty()) continue;
             String folderId = it.folderId == null ? null : folderNames.get(it.folderId);
             items(kind).add(newItem(kind, nextUniqueName(takenNames(kind, folderId, null), name),
-                    it.content == null ? "" : it.content, it.selected, folderId));
+                    it.content, it.selected, folderId));
         }
     }
 
