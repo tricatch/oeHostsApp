@@ -184,6 +184,55 @@ public final class Ui {
         return i;
     }
 
+    /** A short word in a small green pill, for where an icon goes: in front of a table cell's or a label's text. */
+    public static Icon badge(String text) {
+        return new Badge(text);
+    }
+
+    /** Text in brand colors with an outline, which keeps it apart from a selected row's green tint. */
+    private record Badge(String text) implements Icon {
+
+        private static final Color TEXT_COLOR = new Color(0x3a6b10);
+
+        private static Font badgeFont() {
+            return font(Font.BOLD, 10.5f);
+        }
+
+        @Override
+        public int getIconWidth() {
+            java.awt.font.FontRenderContext any = new java.awt.font.FontRenderContext(null, true, true);
+            return (int) Math.ceil(badgeFont().getStringBounds(text, any).getWidth()) + px(12);
+        }
+
+        @Override
+        public int getIconHeight() {
+            return px(17);
+        }
+
+        @Override
+        public void paintIcon(Component c, Graphics g, int x, int y) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            int w = getIconWidth(), h = getIconHeight();
+            g2.setColor(BC100);
+            g2.fillRoundRect(x, y, w - 1, h - 1, px(8), px(8));
+            g2.setColor(BC300);
+            g2.drawRoundRect(x, y, w - 1, h - 1, px(8), px(8));
+            g2.setColor(TEXT_COLOR);
+            g2.setFont(badgeFont());
+            FontMetrics m = g2.getFontMetrics();
+            g2.drawString(text, x + (w - m.stringWidth(text)) / 2f, y + (h - m.getHeight()) / 2f + m.getAscent());
+            g2.dispose();
+        }
+
+        /** The word, so a test can read what a cell shows. */
+        @Override
+        public String toString() {
+            return text;
+        }
+    }
+
     /** A full-color SVG from icon/ (logo, Chrome). */
     public static Icon image(String file, int w, int h) {
         return new FlatSVGIcon(ICON_DIR + file, w, h);

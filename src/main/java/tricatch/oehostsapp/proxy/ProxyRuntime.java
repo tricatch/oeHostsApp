@@ -1,12 +1,15 @@
 package tricatch.oehostsapp.proxy;
 
 import tricatch.oehostsapp.Listeners;
+import tricatch.oehostsapp.Messages;
 import tricatch.oehostsapp.net.Network;
 import tricatch.oehostsapp.store.Store;
+import tricatch.oehostsapp.web.PhoneSetup;
 
 import tricatch.oe.proxy.ReverseProxyServer;
 import tricatch.oe.proxy.exception.BadGatewayException;
 import tricatch.oe.proxy.exception.GatewayTimeoutException;
+import tricatch.oe.proxy.exception.RewriteFailedException;
 import tricatch.oe.proxy.spi.ClientHints;
 import tricatch.oe.proxy.spi.ErrorPageRenderer;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -27,6 +30,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
@@ -67,8 +71,6 @@ public final class ProxyRuntime {
     private static volatile String error;
     private static volatile Path dataDir;
     private static volatile Store store;
-    /** Whether startSslPassServer has succeeded once (later starts go through its own restart). */
-    private static volatile boolean started;
     /** "routes loaded: none" was logged: without a vhost the loader runs for every SSL proxy request. */
     private static volatile boolean noRoutesLogged;
     /** The binding of the last (re)start: 127.0.0.1, one IPv4 address, or 0.0.0.0. */
@@ -86,7 +88,7 @@ public final class ProxyRuntime {
     }
 
     public static int port() {
-        return ReverseProxyServer.HTTPS_PORT;
+        return ReverseProxyServer.getConfig().getHttps().getPort();
     }
 
     /** The binding of the last (re)start: 127.0.0.1, one IPv4 address, or 0.0.0.0. */
@@ -120,17 +122,18 @@ public final class ProxyRuntime {
     public static void start(Path dataDir, Store store) {
         ProxyRuntime.dataDir = dataDir;
         ProxyRuntime.store = store;
+        ExternalProxy.attach(store);
         watch(store);
         worker.execute(ProxyRuntime::run);
     }
 
     /**
      * Restarts the proxy in the background (after a new CA or binding, or to retry a failed start).
-     * A server that once started is restarted in place, which also reloads the CA.
+     * A server that is listening is restarted in place, which also reloads the CA.
      */
     public static void restart() {
         worker.execute(() -> {
-            if (!started) {
+            if (!ReverseProxyServer.isListening()) {
                 run();
                 return;
             }
@@ -180,14 +183,12 @@ public final class ProxyRuntime {
             ReverseProxyServer.setErrorPageRenderer(new LoggingErrors(store));
             Rewrite.apply(store);
 
-            // SSLPassServer binds on an executor thread and only logs a failure there, so check the
-            // port first to be able to show why the proxy is not running.
+            // Not only for its message: see probePort for what the start itself does not notice.
             String[] addresses = applyBinding();
             log.info("proxy starting on {}:{} (CA {})", String.join(", ", addresses), port(), cert.toAbsolutePath());
             set(State.STARTING, null);
             probePort(port(), addresses);
             ReverseProxyServer.startSslPassServer();
-            started = true;
             set(State.RUNNING, null);
         } catch (Exception e) {
             set(State.FAILED, message(e));
@@ -264,9 +265,9 @@ public final class ProxyRuntime {
 
     /**
      * Logs every error the proxy answers with, so a 404 or 502 can be traced from the console.
-     * Returning null keeps the library's plain pages.
+     * Returning null keeps the library's plain pages; only a failed Rewrite rule has one of the app's.
      */
-    private record LoggingErrors(Store store) implements ErrorPageRenderer {
+    record LoggingErrors(Store store) implements ErrorPageRenderer {
         @Override
         public String notFoundVhost(String host, String path, ClientHints hints) {
             String yaml = servedYaml(store);
@@ -285,6 +286,18 @@ public final class ProxyRuntime {
         public String badGateway(BadGatewayException ex, ClientHints hints) {
             log.warn("502 backend unreachable: {}", ex.getMessage());
             return null;
+        }
+
+        /** Names the rule and the reason, in the client's language: the page is where it is noticed. */
+        @Override
+        public String rewriteFailed(RewriteFailedException ex, ClientHints hints) {
+            log.warn("502 {}", ex.getMessage());
+            Map<String, String> m = Messages.of(PhoneSetup.lang(hints == null ? null : hints.acceptLanguage()));
+            return "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>502</title></head><body><h1>502 "
+                    + PhoneSetup.esc(m.get("app.rewrite.page.title")) + "</h1><p>"
+                    + PhoneSetup.esc(m.getOrDefault("app.rewrite.note." + ex.getCode(), ex.getCode())) + "</p><p>"
+                    + PhoneSetup.esc(m.get("app.rewrite.page.rules")) + " " + PhoneSetup.esc(String.join(", ", ex.getRules()))
+                    + "</p></body></html>";
         }
 
         @Override

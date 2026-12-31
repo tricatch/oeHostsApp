@@ -1,6 +1,7 @@
 package tricatch.oehostsapp.proxy;
 
 import org.junit.jupiter.api.Test;
+import tricatch.oe.proxy.rewrite.QueryOp;
 import tricatch.oe.proxy.rewrite.RewriteRule;
 import tricatch.oe.proxy.rewrite.RewriteRules;
 import tricatch.oehostsapp.proxy.NewRewriteRule.Action;
@@ -109,6 +110,39 @@ class NewRewriteRuleTest {
         RewriteRule bare = parsed(rule(Action.MOCK, null, List.of(), " ", null));
         assertTrue(bare.mock());
         assertNull(bare.status());
+    }
+
+    private static NewRewriteRule delayed(Action action, String delay) {
+        return new NewRewriteRule("", "a.com", "/x", false, "", action, null, null, null, delay, null);
+    }
+
+    @Test
+    void delay_aloneOrWithAMock_isMilliseconds() {
+        RewriteRule alone = parsed(delayed(Action.DELAY, " 3000 "));
+        assertEquals(3000, alone.delayMs());
+        assertFalse(alone.mock());
+        RewriteRule mock = parsed(delayed(Action.MOCK, "1500"));
+        assertTrue(mock.mock());
+        assertEquals(1500, mock.delayMs());
+        assertNull(parsed(delayed(Action.MOCK, " ")).delayMs());
+        for (String wrong : new String[]{"", null, "0", "120001", "3s", "1.5", "-1"}) {
+            assertEquals(List.of(RewriteRules.P_DELAY_INVALID), codes(delayed(Action.DELAY, wrong)), wrong);
+        }
+        assertEquals(List.of(RewriteRules.P_DELAY_INVALID), codes(delayed(Action.MOCK, "3s")));
+    }
+
+    @Test
+    void url_changesTheQuery_orReplacesInThePathAndQuery() {
+        RewriteRule query = parsed(rule(Action.URL, null, List.of(new Header(" q ", " a&b "), new Header("token", null)), null, null));
+        assertEquals(List.of(new QueryOp("q", "a&b"), new QueryOp("token", null)), query.query());
+        assertTrue(query.urlReplace().isEmpty());
+        RewriteRule replace = parsed(rule(Action.URL, null, null, null, Body.replace(List.of(new Replace("/v([0-9])/", "/api/$1/", true)))));
+        assertEquals(List.of(new RewriteRule.Replace("/v([0-9])/", "/api/$1/", true)), replace.urlReplace());
+        assertTrue(replace.query().isEmpty());
+        assertNull(replace.requestBody());
+        assertEquals(List.of(RewriteRules.P_QUERY_INVALID), codes(rule(Action.URL, null, List.of(new Header("", "1")), null, null)));
+        assertEquals(List.of(RewriteRules.P_RULE_NO_ACTION), codes(rule(Action.URL, null, List.of(), null, null)));
+        assertEquals(List.of(RewriteRules.P_REPLACE_ITEM), codes(rule(Action.URL, null, null, null, Body.replace(List.of(new Replace("", "x", false))))));
     }
 
     @Test

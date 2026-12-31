@@ -85,6 +85,15 @@ public final class Network {
         return false;
     }
 
+    /** Whether {@code a} leads to this PC: loopback, "any" or an address of one of its network cards. */
+    public static boolean isOwn(InetAddress a) {
+        try {
+            return a.isLoopbackAddress() || a.isAnyLocalAddress() || NetworkInterface.getByInetAddress(a) != null;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     /** Whether {@code host} (an IPv4 literal or localhost) is one of this PC's addresses. */
     public static boolean isOwnAddress(String host) {
         if ("localhost".equalsIgnoreCase(host)) return true;

@@ -177,7 +177,8 @@ public final class SslProxy {
 
     /**
      * oe-proxy's question for a domain without a vhost: the hosts profiles' IP, else the development
-     * DNS's answer while it is in force (none: no route, a 404), else DNS.
+     * DNS's answer while it is in force (none: no route, a 404), else the external proxy (which is
+     * given the name) or DNS.
      */
     private static DefaultRoute route(String host) {
         if (!effective().matches(host)) return null;
@@ -190,7 +191,8 @@ public final class SslProxy {
                 return null;
             }
         }
-        return new DefaultRoute(ip != null ? ip : host, HTTPS, READ_TIMEOUT_MS);
+        if (ip != null) return new DefaultRoute(ip, HTTPS, READ_TIMEOUT_MS);
+        return new DefaultRoute(host, HTTPS, READ_TIMEOUT_MS, ExternalProxy.forHost(host));
     }
 
     // ── Recently connected domains ──────────────────────────────

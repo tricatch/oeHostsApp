@@ -240,11 +240,16 @@ public final class MainWindow {
      */
     private void screenshots(String prefix) {
         List<Runnable> list = new java.util.ArrayList<>(List.of(() -> hosts.showDirectCmd(true), hosts::showShare,
-                hosts::showShareWithTemp, hosts::showUrlImport, monitor::showSslSettings, monitor::showRewriteSettings,
+                hosts::showShareWithTemp, hosts::showUrlImport, monitor::showSslSettings, monitor::showRewriteSettings, monitor::showBlockSettings,
                 () -> RewriteWizard.show(ctx, new RewriteWizard.Prefill("GET", "api.example.com:443", "/v1/users?id=7")),
                 () -> RewriteWizard.show(ctx, new RewriteWizard.Prefill("GET", "api.example.com", "/v1/users", "{\n  \"users\": [],\n  \"admin\": false\n}\n", null, null, null)),
                 () -> RewriteWizard.show(ctx, null, tricatch.oehostsapp.proxy.NewRewriteRule.Action.MOCK),
                 () -> RewriteWizard.show(ctx, null, tricatch.oehostsapp.proxy.NewRewriteRule.Action.HEADER),
+                () -> RewriteWizard.show(ctx, null, tricatch.oehostsapp.proxy.NewRewriteRule.Action.DELAY),
+                () -> RewriteWizard.show(ctx, null, tricatch.oehostsapp.proxy.NewRewriteRule.Action.URL),
+                () -> EditRequestDialog.show(ctx, new tricatch.oehostsapp.proxy.Captured(true, "POST", "http://api.example.com/v1/users?id=7",
+                        List.of("POST http://api.example.com/v1/users?id=7 HTTP/1.1", "Host: api.example.com", "Content-Type: application/json", "Accept: */*"),
+                        null, "{\n  \"name\": \"oe\"\n}\n".getBytes(java.nio.charset.StandardCharsets.UTF_8), null, null, List.of(), null, null, false, 1, 0, 0)),
                 () -> PresetsDialog.show(ctx, true),
                 () -> TrayPanel.showForShot(false), () -> TrayPanel.showForShot(true), TrayPanel::showMenuForShot, MainWindow::askClose));
         if (notesShot != null) {

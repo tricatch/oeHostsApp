@@ -185,6 +185,8 @@ public final class Ca {
         }
         if (cert == null) throw new ImportException("app.settings.ca.import.error.no.cert", null);
         if (cert.getBasicConstraints() < 0) throw new ImportException("app.settings.ca.import.error.not.ca", null);
+        // oeProxy signs with RSA only: with another key it would not start.
+        if (!"RSA".equals(cert.getPublicKey().getAlgorithm())) throw new ImportException("app.settings.ca.import.error.algorithm", null);
         if (!matches(key, cert.getPublicKey())) throw new ImportException("app.settings.ca.import.error.mismatch", null);
 
         try {

@@ -11,7 +11,7 @@ import java.util.Set;
  * written into.
  *
  * @param forward     the proxy service relayed it (plain HTTP), else it passed oe-proxy (HTTPS)
- * @param url         the whole URL
+ * @param url         the whole URL, as it went to the server
  * @param request     the request as it went to the server: the request line, then {@code Name: value}
  * @param original    the request as it was received when Rewrite changed it, else null
  * @param requestBody as sent, still with its {@code Content-Encoding}; null for none or {@code missing}
@@ -41,6 +41,14 @@ public record Captured(boolean forward, String method, String url,
                 : ProxyMonitor.header(headers, "Transfer-Encoding") != null;
         if (!announced) return null;
         return dropped ? Missing.DROPPED : Missing.NOT_CAPTURED;
+    }
+
+    /** The whole URL before Rewrite changed its path and query: the one a request sent again starts with. */
+    public String receivedUrl() {
+        if (original == null || original.isEmpty()) return url;
+        String[] line = original.get(0).split(" ", 3);
+        return line.length < 2 || !line[1].startsWith("/") ? url
+                : url.substring(0, url.indexOf("://") + 3) + authority() + line[1];
     }
 
     /** The host and port of {@link #url} ({@code URI} refuses names with an underscore, and more a browser sends). */

@@ -61,7 +61,7 @@ public final class MonitorTab extends JPanel {
     private static final String[] TABS = {"header", "cookie", "request", "response", "websocket"};
     /** The oldest rows are dropped beyond this, counted apart for content and tunnels so tunnels never push content out. */
     private static final int MAX_ROWS = 2000;
-    /** The oldest rows' bodies are dropped beyond this many bytes in all. */
+    /** The oldest rows' bodies and WebSocket messages are dropped beyond this many bytes in all. */
     private static final long MAX_BODY_BYTES = 96L * 1024 * 1024;
     private static final int FLUSH_MS = 120;
     /** An open tunnel's counters are repainted this often. */
@@ -69,7 +69,7 @@ public final class MonitorTab extends JPanel {
     /** The reverse proxy's events come from worker threads: a request may be reported just after its tunnel closed. */
     private static final int DECRYPTED_GRACE_MS = 600;
     private static final boolean WINDOWS = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).startsWith("windows");
-    private static final String MENU_STYLE = "selectionInsets:0,6,0,6; selectionArc:6;"
+    static final String MENU_STYLE = "selectionInsets:0,6,0,6; selectionArc:6;"
             + " selectionBackground:#dff2b8; selectionForeground:#3a6b10";
     private static final String[] COLUMNS = {"method", "host", "path", "protocol", "start", "duration", "code", "size"};
     /** Indexes into {@link #COLUMNS}. */
@@ -101,9 +101,7 @@ public final class MonitorTab extends JPanel {
         List<String> reqHeaders = List.of(), resHeaders = List.of();
         byte[] reqBody, resBody;
         Integer code;
-        final List<String> ws = new ArrayList<>();
-        /** For each of {@link #ws}: whether the client sent it (else the server). */
-        final List<Boolean> wsSent = new ArrayList<>();
+        final FrameLog ws = new FrameLog();
 
         // Of the proxy service's rows only.
         boolean forward, tunnel, decryptedWithoutRequest, untracked;
@@ -132,13 +130,18 @@ public final class MonitorTab extends JPanel {
         List<String> reqSent, resSent;
         /** The Rewrite rules that applied, in order, without repeats. */
         final java.util.LinkedHashSet<String> rewriteRules = new java.util.LinkedHashSet<>();
-        /** Why a rule's body was not sent ({@code RewriteRules.N_*}), or null. */
+        /** Why a rule's change was not made ({@code RewriteRules.N_*}), or null. */
         String rewriteNote;
         /** Rewrite answered the request itself: it never went upstream. */
         boolean mocked;
 
         boolean rewritten() {
             return !rewriteRules.isEmpty();
+        }
+
+        /** Rewrite answered as a Mock rule says; not when it could only answer with an error. */
+        boolean mock() {
+            return mocked && !Rewrite.failed(rewriteNote);
         }
 
         /** The request headers as they went upstream. */
@@ -215,6 +218,7 @@ public final class MonitorTab extends JPanel {
     private boolean searchTooSlow;
     private Runnable gotoCa = () -> {};
     private final SslProxyControls ssl;
+    private final BlockControls blocking;
     private final RewriteControls rewrite;
 
     public MonitorTab(AppContext ctx) {
@@ -223,12 +227,15 @@ public final class MonitorTab extends JPanel {
         sortByName = ctx.settings(st -> st.monitor.sortByName);
         alignValues = ctx.settings(st -> st.monitor.alignValues);
         ssl = new SslProxyControls(ctx, () -> gotoCa.run());
+        blocking = new BlockControls(ctx);
         rewrite = new RewriteControls(ctx, ssl::addDomain);
         table = new JTable(model) {
             @Override
             public String getToolTipText(java.awt.event.MouseEvent e) {
                 int r = rowAtPoint(e.getPoint());
-                return r < 0 || r >= visible.size() ? null : Ui.plain(url(visible.get(r)));
+                if (r < 0 || r >= visible.size()) return null;
+                Row x = visible.get(r);
+                return x.mock() ? mockTip(url(x), ctx.m("app.monitor.detail.rewrite.mock.value"), x.rewriteRules) : Ui.plain(url(x));
             }
         };
         setBackground(Color.WHITE);
@@ -251,6 +258,7 @@ public final class MonitorTab extends JPanel {
         th.setBackground(new Color(0xf5fbec));
         th.setForeground(Ui.MUTED);
         th.putClientProperty("FlatLaf.style", "separatorColor:#e6f0d8; bottomSeparatorColor:#e6f0d8; height:30");
+        Icon mockBadge = Ui.badge(ctx.m("app.rewrite.badge.mock"));
         DefaultTableCellRenderer cell = new DefaultTableCellRenderer() {
             @Override
             public Component getTableCellRendererComponent(JTable t, Object v, boolean sel, boolean focus, int r, int c) {
@@ -261,8 +269,9 @@ public final class MonitorTab extends JPanel {
                 if (c == CODE && v instanceof Integer code) setForeground(code >= 500 ? Ui.DANGER : code >= 400 ? AMBER : Ui.BC700);
                 // Not encrypted: the exception among the rows.
                 if (c == PROTOCOL && ("HTTP".equals(v) || "WS".equals(v))) setForeground(AMBER);
-                // A request or response Rewrite changed: marked in front of its path.
-                setIcon(c == PATH && r < visible.size() && visible.get(r).rewritten() ? Ui.icon("pencil-sparkles", 13, Ui.BC700) : null);
+                // In front of the path: answered by a Mock rule, or changed by Rewrite.
+                Row x = c == PATH && r < visible.size() ? visible.get(r) : null;
+                setIcon(x == null || !x.rewritten() ? null : x.mock() ? mockBadge : Ui.icon("pencil-sparkles", 13, Ui.BC700));
                 setHorizontalAlignment(c >= DURATION ? RIGHT : LEFT);
                 return this;
             }
@@ -321,6 +330,10 @@ public final class MonitorTab extends JPanel {
         gotoCa = r;
     }
 
+    void showBlockSettings() {
+        blocking.open();
+    }
+
     void showSslSettings() {
         ssl.openSettings();
     }
@@ -340,7 +353,7 @@ public final class MonitorTab extends JPanel {
 
     /**
      * The right-click menu of a row: a tunnel's adds its domain to the SSL proxy; a request can be
-     * sent again, copied as curl and saved as HAR; one that passed oe-proxy makes a Rewrite rule
+     * sent again as it is or edited, copied as curl and saved as HAR; one that passed oe-proxy makes a Rewrite rule
      * from it, which cannot change what the proxy service relays itself (its rows say so).
      */
     private void rowMenu(java.awt.event.MouseEvent e) {
@@ -384,6 +397,8 @@ public final class MonitorTab extends JPanel {
                 menu.add(menuItem(ctx.m("app.rewrite.menu.edit"), true, rewrite::open));
             }
         }
+        menu.addSeparator();
+        menu.add(blocking.menuItem(x.host));
         menu.show(table, e.getX(), e.getY());
     }
 
@@ -394,6 +409,12 @@ public final class MonitorTab extends JPanel {
                 : x.requestMissing() == null ? null : missingKey(x.requestMissing());
         menu.add(requestItem("app.monitor.menu.resend", "refresh-cw",
                 why == null && !recording ? "app.monitor.menu.why.stopped" : why, () -> resend(x)));
+        menu.add(requestItem("app.monitor.menu.edit", "pencil-line",
+                why == null && !recording ? "app.monitor.menu.why.stopped" : why, () -> {
+                    // The dialog shows what is sent, and its button is the consent: not asked about again.
+                    Captured edited = EditRequestDialog.show(ctx, x);
+                    if (edited != null) send(edited);
+                }));
         menu.add(curlMenu(x, why));
         menu.addSeparator();
         menu.add(requestItem("app.monitor.menu.har.one", "file-down", null, () -> saveHar(List.of(x))));
@@ -445,7 +466,7 @@ public final class MonitorTab extends JPanel {
     }
 
     private static Captured captured(Row r) {
-        return new Captured(r.forward, r.method, url(r), List.copyOf(r.reqShown()),
+        return new Captured(r.forward, r.method, sentUrl(r), List.copyOf(r.reqShown()),
                 r.reqSent == null ? null : List.copyOf(r.reqHeaders), r.reqBody,
                 Captured.missing(r.reqBody, r.reqHeaders, r.reqTooLarge, r.bodiesDropped),
                 r.code, List.copyOf(r.resShown()), r.resBody,
@@ -457,7 +478,11 @@ public final class MonitorTab extends JPanel {
     /** Sends the request once more; the capture shows it as a new row. One that may change data is asked about. */
     private void resend(Captured x) {
         if (x.changesData() && !OeDialog.confirm(ctx, ctx.m("app.monitor.resend.title"),
-                ctx.m("app.monitor.resend.confirm", x.method(), x.url()))) return;
+                ctx.m("app.monitor.resend.confirm", x.method(), x.receivedUrl()))) return;
+        send(x);
+    }
+
+    private void send(Captured x) {
         ctx.toast(ctx.m("app.monitor.resend.sent"));
         Thread.ofVirtual().name("resend").start(() -> {
             try {
@@ -666,10 +691,12 @@ public final class MonitorTab extends JPanel {
         p.add(ssl.panel);
         p.add(Box.createHorizontalStrut(Ui.px(6)));
         p.add(rewrite.panel);
+        p.add(Box.createHorizontalStrut(Ui.px(6)));
+        p.add(blocking.panel);
         p.add(Box.createHorizontalStrut(Ui.px(20))); // and the search
         p.add(search.navGroup());
         // Only the search field narrows in a small window; the buttons keep their size.
-        for (JComponent c : new JComponent[]{capturePair, ssl.panel, rewrite.panel}) {
+        for (JComponent c : new JComponent[]{capturePair, ssl.panel, rewrite.panel, blocking.panel}) {
             c.setMinimumSize(c.getPreferredSize());
             c.setMaximumSize(c.getPreferredSize());
         }
@@ -856,8 +883,8 @@ public final class MonitorTab extends JPanel {
         if (f.find(String.join("\n", shown), deadline)) return true;
         if (original != null && f.find(String.join("\n", original), deadline)) return true;
         if (f.find(ProxyMonitor.bodyText(request ? r.reqBody : r.resBody, shown), deadline)) return true;
-        for (int i = 0; i < r.ws.size(); i++) {
-            if (r.wsSent.get(i) == request && f.find(r.ws.get(i), deadline)) return true;
+        for (int i = 0; i < r.ws.texts().size(); i++) {
+            if (r.ws.sent(i) == request && f.find(r.ws.texts().get(i), deadline)) return true;
         }
         return false;
     }
@@ -925,7 +952,7 @@ public final class MonitorTab extends JPanel {
                     r.reqTs, r.resTs, r.endTs, r.method, r.host, r.path, url(r), r.client, r.code,
                     r.failure == null ? null : r.failure.name().toLowerCase(java.util.Locale.ROOT),
                     List.copyOf(r.reqShown()), List.copyOf(r.resShown()), r.reqBody, r.resBody,
-                    r.reqTooLarge, r.resTooLarge, r.bodiesDropped, r.sent(), r.received(), List.copyOf(r.ws),
+                    r.reqTooLarge, r.resTooLarge, r.bodiesDropped, r.sent(), r.received(), List.copyOf(r.ws.texts()),
                     r.rewritten() ? new Traffic.Rewritten(List.copyOf(r.rewriteRules), r.rewriteNote, r.mocked,
                             r.reqSent == null || r.reqHeaders == null ? null : List.copyOf(r.reqHeaders),
                             r.resSent == null || r.resHeaders == null ? null : List.copyOf(r.resHeaders)) : null));
@@ -1043,13 +1070,14 @@ public final class MonitorTab extends JPanel {
             }
             case REQ_REWRITE -> {
                 r.reqSent = e.headers();
+                if (e.note() != null) r.rewriteNote = e.note();
                 r.rewriteRules.addAll(e.rules());
             }
             case RES_REWRITE -> {
                 r.resSent = e.headers();
                 r.code = statusCode(e.headers(), r.code);
                 r.rewriteRules.addAll(e.rules());
-                r.rewriteNote = e.note();
+                if (e.note() != null) r.rewriteNote = e.note();
                 if (e.mocked()) {
                     // No upstream response: the answer is the one Rewrite made.
                     r.mocked = true;
@@ -1067,9 +1095,10 @@ public final class MonitorTab extends JPanel {
             case WS_FRAME -> {
                 String text = e.body() == null ? "" : new String(e.body(), StandardCharsets.UTF_8);
                 boolean binary = e.opcode() != null && e.opcode() == 2;
-                r.wsSent.add("REQ".equals(e.wsDirection()));
+                long before = r.ws.bytes();
                 r.ws.add(TIME.format(new Date(e.timestamp())) + "  " + ("REQ".equals(e.wsDirection()) ? "→" : "←")
-                        + "  " + (binary ? ctx.m("app.monitor.binary.body", e.body() == null ? 0 : e.body().length) : text));
+                        + "  " + (binary ? ctx.m("app.monitor.binary.body", e.body() == null ? 0 : e.body().length) : text), "REQ".equals(e.wsDirection()));
+                bodyBytes += r.ws.bytes() - before;
             }
         }
     }
@@ -1128,7 +1157,7 @@ public final class MonitorTab extends JPanel {
             while (rows.get(i).tunnel != tunnel) i++;
             Row r = rows.remove(i);
             byRid.remove(r.rid);
-            bodyBytes -= r.bodyBytes;
+            bodyBytes -= r.bodyBytes + r.ws.bytes();
             if (tunnel) tunnelRows--;
             else contentRows--;
             int at = visible.indexOf(r);
@@ -1142,11 +1171,13 @@ public final class MonitorTab extends JPanel {
     private void trimBodies() {
         if (bodyBytes <= MAX_BODY_BYTES) return;
         for (Row r : rows) {
-            if (r.bodyBytes == 0) continue;
-            bodyBytes -= r.bodyBytes;
-            r.bodyBytes = 0;
-            r.reqBody = r.resBody = null;
-            r.bodiesDropped = true;
+            bodyBytes -= r.bodyBytes + r.ws.bytes();
+            r.ws.dropAll();
+            if (r.bodyBytes > 0) {
+                r.bodyBytes = 0;
+                r.reqBody = r.resBody = null;
+                r.bodiesDropped = true;
+            }
             if (bodyBytes <= MAX_BODY_BYTES) return;
         }
     }
@@ -1273,6 +1304,7 @@ public final class MonitorTab extends JPanel {
         }
         if (x.rewritten()) {
             field(h, "app.monitor.detail.rewrite", String.join(", ", x.rewriteRules));
+            if (!sentUrl(x).equals(url(x))) field(h, "app.monitor.detail.rewrite.url", sentUrl(x));
             if (x.mocked) field(h, "app.monitor.detail.rewrite.mock", ctx.m("app.monitor.detail.rewrite.mock.value"));
             if (x.rewriteNote != null) field(h, "app.monitor.detail.rewrite.note", ctx.m("app.rewrite.note." + x.rewriteNote));
         }
@@ -1325,7 +1357,9 @@ public final class MonitorTab extends JPanel {
             setPanel(3, res != null ? res : ctx.m("monitor.detail.no.response"), res == null);
             showImage(RESPONSE_TAB, x.resBody, x.resShown());
         }
-        setPanel(4, x.ws.isEmpty() ? ctx.m("monitor.detail.ws.empty") : String.join("\n", x.ws), x.ws.isEmpty());
+        String dropped = x.ws.dropped() == 0 ? "" : ctx.m("app.monitor.ws.dropped", x.ws.dropped()) + "\n";
+        String frames = dropped + String.join("\n", x.ws.texts());
+        setPanel(4, frames.isEmpty() ? ctx.m("monitor.detail.ws.empty") : frames, frames.isEmpty());
     }
 
     /** Body for display: pretty text, a "N bytes (binary)" note, or null when there is none. */
@@ -1360,12 +1394,19 @@ public final class MonitorTab extends JPanel {
             case DNS -> "app.monitor.failure.dns";
             case CONNECT -> "app.monitor.failure.connect";
             case TIMEOUT -> "app.monitor.failure.timeout";
+            case BLOCKED -> "app.monitor.failure.blocked";
         });
     }
 
     /** The request's URL: as the proxy service was given it, or https for the reverse proxy's. */
     private static String url(Row x) {
         return x.forward ? x.url : "https://" + x.host + x.path;
+    }
+
+    /** {@link #url} as it went upstream: with the path and query Rewrite sent. */
+    private static String sentUrl(Row x) {
+        String[] line = x.forward || x.reqSent == null || x.reqSent.isEmpty() ? new String[0] : x.reqSent.get(0).split(" ", 3);
+        return line.length == 3 ? "https://" + x.host + line[1] : url(x);
     }
 
     private void setPanel(int i, String text, boolean empty) {
@@ -1519,6 +1560,11 @@ public final class MonitorTab extends JPanel {
                 default -> size(x);
             };
         }
+    }
+
+    /** The tooltip of a row a Mock rule answered: its URL, {@code what} that means, and the rules. */
+    static String mockTip(String url, String what, java.util.Collection<String> rules) {
+        return "<html>" + Ui.esc(url) + "<br>" + Ui.esc(what) + "<br>Rewrite: " + Ui.esc(String.join(", ", rules)) + "</html>";
     }
 
     /** HTTPS, HTTP, WSS or WS; "-" for a tunnel, whose content nobody saw (port 443 alone proves nothing). */

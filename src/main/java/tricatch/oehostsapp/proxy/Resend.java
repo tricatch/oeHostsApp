@@ -107,11 +107,11 @@ public final class Resend {
         return b.toString();
     }
 
-    /** The request to send: as it was received, unless only the changed body is known (then that one's headers). */
+    /** The request to send: as it was received, unless only the changed body is known (then that one's headers, still with the URL received: the rules apply again). */
     static byte[] bytes(Captured x) {
         boolean body = x.requestBody() != null && x.requestBody().length > 0;
         List<String> lines = x.original() != null && !body ? x.original() : x.request();
-        StringBuilder head = new StringBuilder(lines.get(0)).append("\r\n");
+        StringBuilder head = new StringBuilder((x.original() != null ? x.original() : lines).get(0)).append("\r\n");
         for (String[] h : Captured.ownHeaders(lines)) head.append(h[0]).append(": ").append(h[1]).append("\r\n");
         String length = ProxyMonitor.header(lines, "Content-Length");
         if (body || length != null || ProxyMonitor.header(lines, "Transfer-Encoding") != null) {

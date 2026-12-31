@@ -72,13 +72,20 @@ class McpProtocolTest {
     }
 
     @Test
-    void everyToolIsListedReadOnly() throws Exception {
+    void toolsSayWhetherTheyOnlyRead() throws Exception {
         JsonNode tools = send("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}").path("result").path("tools");
         List<String> names = new ArrayList<>();
         for (JsonNode t : tools) {
             names.add(t.path("name").asText());
             assertEquals("object", t.path("inputSchema").path("type").asText());
-            assertTrue(t.path("annotations").path("readOnlyHint").asBoolean());
+            String name = t.path("name").asText();
+            JsonNode hints = t.path("annotations");
+            boolean reads = name.startsWith("list_") || name.startsWith("get_") || name.equals("draft_rewrite_rule");
+            assertEquals(reads, hints.path("readOnlyHint").asBoolean(), name);
+            if (reads) assertFalse(hints.path("destructiveHint").asBoolean(), name);
+            if (name.startsWith("delete_") || name.startsWith("update_") || name.equals("launch_chrome") || name.equals("clear_traffic")) {
+                assertTrue(hints.path("destructiveHint").asBoolean(), name);
+            }
         }
         assertEquals(new McpTools(store).names(), names);
         assertTrue(names.containsAll(List.of("list_hosts_profiles", "get_hosts_profile", "get_active_hosts",

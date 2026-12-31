@@ -33,7 +33,6 @@ final class LicensesPage {
     static final List<Lib> LIBS = List.of(
             lib("aircompressor", "https://github.com/airlift/aircompressor", "io.airlift:aircompressor", "Apache 2.0", APACHE),
             lib("Apache Commons Lang", "https://commons.apache.org/proper/commons-lang/", "org.apache.commons:commons-lang3", "Apache 2.0", APACHE),
-            lib("Ant-Style Path Matcher", "https://github.com/azagniotov/ant-style-path-matcher", "io.github.azagniotov:ant-style-path-matcher", "MIT", MIT),
             lib("Bouncy Castle", "https://www.bouncycastle.org", "org.bouncycastle:bcprov-jdk18on", "MIT", MIT),
             lib("Brotli", "https://github.com/google/brotli", "org.brotli:dec", "MIT", MIT),
             lib("Caffeine", "https://github.com/ben-manes/caffeine", "com.github.ben-manes.caffeine:caffeine", "Apache 2.0", APACHE),

@@ -124,6 +124,11 @@ final class Autosave {
         debounce.restart();
     }
 
+    /** Whether what the editor shows was made from {@code content}: the store holds nothing newer. */
+    boolean basedOn(String content) {
+        return id != null && content.equals(saved);
+    }
+
     /** Drops a pending edit (the item is being deleted). */
     void discard() {
         debounce.stop();

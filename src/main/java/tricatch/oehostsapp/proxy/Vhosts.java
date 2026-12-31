@@ -184,6 +184,7 @@ public final class Vhosts {
             if (u.getHost() == null || u.getRawUserInfo() != null || u.getRawQuery() != null || u.getRawFragment() != null) return false;
             String path = u.getRawPath();
             if (path != null && !path.isEmpty() && !path.equals("/")) return false;
+            if (u.getPort() == 0 || u.getPort() > 65535) return false;
             u.toURL();
             return true;
         } catch (URISyntaxException | java.net.MalformedURLException | IllegalArgumentException e) {

@@ -37,7 +37,7 @@ final class RewriteWizard {
     /** oe-proxy's problems of the fields above the name, reported before it. */
     private static final java.util.Set<String> TARGET_PROBLEMS = java.util.Set.of(
             RewriteRules.P_HOST_INVALID, RewriteRules.P_HOST_REQUIRED, RewriteRules.P_PATH_INVALID, RewriteRules.P_METHOD_INVALID);
-    private static final String[] METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"};
+    static final String[] METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"};
 
     /**
      * What a captured request fills in; every part may be null. {@code status} and
@@ -68,7 +68,14 @@ final class RewriteWizard {
     private final JRadioButton sideRequest;
     private final HeaderList headers;
     private final JTextField status = field();
+    private final JTextField delay = field();
+    private final JRadioButton urlQuery;
+    private final JRadioButton urlReplace;
+    private final HeaderList query;
+    private final ReplaceList urlReplaces;
+    private final Cards urlCards = new Cards();
     private final JTextField mockStatus = field();
+    private final JTextField mockDelay = field();
     private final HeaderList mockHeaders;
     private final BodyEditor mockBody;
     private final JTextField name = field();
@@ -110,10 +117,13 @@ final class RewriteWizard {
         methodOne = radio("app.rewrite.wizard.method.one", false);
         sideResponse = radio("app.rewrite.wizard.side.response", true);
         sideRequest = radio("app.rewrite.wizard.side.request", false);
+        urlQuery = radio("app.rewrite.wizard.url.query", true);
+        urlReplace = radio("app.rewrite.wizard.body.replace", false);
         // Grouped before any prefill selects one: a group drops the selection of a button added selected.
         group(pathExact, pathBelow);
         group(methodAny, methodOne);
         group(sideResponse, sideRequest);
+        group(urlQuery, urlReplace);
         Runnable changed = this::refresh;
         responseBody = new BodyEditor(true, false, changed);
         requestBody = new BodyEditor(true, false, changed);
@@ -121,6 +131,8 @@ final class RewriteWizard {
         headers = new HeaderList(changed,
                 () -> sideRequest.isSelected() ? NewRewriteRule.REQUEST_TEMPLATES : NewRewriteRule.RESPONSE_TEMPLATES,
                 () -> sideRequest.isSelected() ? NewRewriteRule.REQUEST_BUNDLES : NewRewriteRule.RESPONSE_BUNDLES).withRow();
+        query = new HeaderList(changed, List::of, List::of).withRow();
+        urlReplaces = new ReplaceList(changed);
         mockHeaders = new HeaderList(changed, () -> NewRewriteRule.RESPONSE_TEMPLATES, List::of);
 
         for (String m : METHODS) method.addItem(m);
@@ -194,13 +206,19 @@ final class RewriteWizard {
         add = dialog.button(ctx.m("app.rewrite.wizard.add"), true, this::add);
         dialog.button(ctx.m("btn.cancel"), false, dialog::dispose);
 
-        for (JTextComponent t : new JTextComponent[]{host, path, status, mockStatus}) onChange(t, this::refresh);
+        for (JTextComponent t : new JTextComponent[]{host, path, status, delay, mockStatus, mockDelay}) onChange(t, this::refresh);
         onChange(name, () -> {
             if (!settingName) nameEdited = true;
             refresh();
         });
         for (AbstractButton b : new AbstractButton[]{pathExact, pathBelow, methodAny, methodOne, sideResponse, sideRequest}) {
             b.addActionListener(e -> refresh());
+        }
+        for (AbstractButton b : new AbstractButton[]{urlQuery, urlReplace}) {
+            b.addActionListener(e -> {
+                showUrlCard();
+                refresh();
+            });
         }
         method.addActionListener(e -> {
             if (method.getSelectedItem() != null && !methodOne.isSelected()) methodOne.setSelected(true);
@@ -250,15 +268,27 @@ final class RewriteWizard {
         cards.put(column(note("app.rewrite.wizard.action.RESPONSE_BODY.desc"), responseBody.panel), Action.RESPONSE_BODY.name());
         cards.put(column(note("app.rewrite.wizard.action.MOCK.desc"),
                 row(ctx.m("app.rewrite.wizard.status"), narrow(mockStatus)),
+                row(ctx.m("app.rewrite.wizard.delay"), flow(narrow(mockDelay), note("app.rewrite.wizard.delay.hint.mock"))),
                 row(ctx.m("app.rewrite.wizard.headers"), mockHeaders.panel),
                 row(ctx.m("app.rewrite.wizard.body"), mockBody.panel)), Action.MOCK.name());
         cards.put(column(flow(sideResponse, sideRequest), headers.panel), Action.HEADER.name());
         cards.put(column(note("app.rewrite.wizard.action.STATUS.desc"),
                 row(ctx.m("app.rewrite.wizard.status"), narrow(status))),
                 Action.STATUS.name());
+        cards.put(column(note("app.rewrite.wizard.action.DELAY.desc"),
+                row(ctx.m("app.rewrite.wizard.delay"), flow(narrow(delay), note("app.rewrite.wizard.delay.hint")))),
+                Action.DELAY.name());
+        urlCards.put(column(note("app.rewrite.wizard.url.query.hint"), query.panel), "query");
+        urlCards.put(column(note("app.rewrite.wizard.url.replace.hint"), urlReplaces.panel), "replace");
+        showUrlCard();
+        cards.put(column(flow(urlQuery, urlReplace), urlCards), Action.URL.name());
         cards.put(column(note("app.rewrite.wizard.action.REQUEST_BODY.desc"), requestBody.panel), Action.REQUEST_BODY.name());
         cards.show(action.name());
         return cards;
+    }
+
+    private void showUrlCard() {
+        urlCards.show(urlReplace.isSelected() ? "replace" : "query");
     }
 
     // ── State ───────────────────────────────────────────────────
@@ -266,17 +296,21 @@ final class RewriteWizard {
     private NewRewriteRule rule() {
         String m = methodOne.isSelected() && method.getEditor().getItem() != null ? String.valueOf(method.getEditor().getItem()) : "";
         return switch (action) {
-            case RESPONSE_BODY -> rule(m, null, List.of(), null, responseBody.body());
-            case REQUEST_BODY -> rule(m, null, List.of(), null, requestBody.body());
-            case HEADER -> rule(m, sideRequest.isSelected() ? Side.REQUEST : Side.RESPONSE, headers.headers(), null, null);
-            case STATUS -> rule(m, null, List.of(), status.getText(), null);
-            case MOCK -> rule(m, null, mockHeaders.headers(), mockStatus.getText(), mockBody.body());
+            case RESPONSE_BODY -> rule(m, null, List.of(), null, null, responseBody.body());
+            case REQUEST_BODY -> rule(m, null, List.of(), null, null, requestBody.body());
+            case HEADER -> rule(m, sideRequest.isSelected() ? Side.REQUEST : Side.RESPONSE, headers.headers(), null, null, null);
+            case STATUS -> rule(m, null, List.of(), status.getText(), null, null);
+            case DELAY -> rule(m, null, List.of(), null, delay.getText(), null);
+            case URL -> urlReplace.isSelected()
+                    ? rule(m, null, List.of(), null, null, urlReplaces.body())
+                    : rule(m, null, query.headers(), null, null, null);
+            case MOCK -> rule(m, null, mockHeaders.headers(), mockStatus.getText(), mockDelay.getText(), mockBody.body());
         };
     }
 
-    private NewRewriteRule rule(String m, Side side, List<Header> hs, String st, Body body) {
+    private NewRewriteRule rule(String m, Side side, List<Header> hs, String st, String dl, Body body) {
         return new NewRewriteRule(name.getText(), host.getText(), path.getText(), pathBelow.isSelected(), m,
-                action, side, hs, st, body);
+                action, side, hs, st, dl, body);
     }
 
     private void refresh() {
@@ -487,8 +521,7 @@ final class RewriteWizard {
         private final JRadioButton replace;
         private final JTextArea textArea = new JTextArea(6, 20);
         private final JTextField fileField = field();
-        private final JPanel replaceRows = new JPanel();
-        private final List<JComponent[]> replaces = new ArrayList<>();
+        private final ReplaceList replaces;
         private final Cards modeCards = new Cards();
         private final Runnable changed;
 
@@ -521,13 +554,7 @@ final class RewriteWizard {
             fileRow.add(fileField, BorderLayout.CENTER);
             fileRow.add(browse, BorderLayout.EAST);
 
-            replaceRows.setLayout(new BoxLayout(replaceRows, BoxLayout.Y_AXIS));
-            replaceRows.setOpaque(false);
-            JPanel replacePanel = new JPanel(new BorderLayout(0, Ui.px(6)));
-            replacePanel.setOpaque(false);
-            replacePanel.add(replaceRows, BorderLayout.CENTER);
-            replacePanel.add(flow(addRowButton(() -> addReplace("", "", false))), BorderLayout.SOUTH);
-            addReplace("", "", false);
+            replaces = new ReplaceList(changed);
 
             JPanel empty = new JPanel();
             empty.setOpaque(false);
@@ -535,7 +562,7 @@ final class RewriteWizard {
             modeCards.put(empty, "none");
             modeCards.put(textScroll, "text");
             modeCards.put(fileRow, "file");
-            modeCards.put(replacePanel, "replace");
+            modeCards.put(replaces.panel, "replace");
 
             panel = new JPanel(new BorderLayout(0, Ui.px(6)));
             panel.setOpaque(false);
@@ -554,13 +581,7 @@ final class RewriteWizard {
         Body body() {
             if (none != null && none.isSelected()) return null;
             if (file.isSelected()) return Body.file(fileField.getText());
-            if (replace != null && replace.isSelected()) {
-                List<Replace> out = new ArrayList<>();
-                for (JComponent[] r : replaces) {
-                    out.add(new Replace(((JTextField) r[0]).getText(), ((JTextField) r[1]).getText(), ((JCheckBox) r[2]).isSelected()));
-                }
-                return Body.replace(out);
-            }
+            if (replace != null && replace.isSelected()) return replaces.body();
             return Body.text(textArea.getText());
         }
 
@@ -571,7 +592,42 @@ final class RewriteWizard {
             changed.run();
         }
 
-        private void addReplace(String find, String with, boolean regex) {
+        private void browse() {
+            JFileChooser fc = new JFileChooser();
+            String now = fileField.getText().strip();
+            if (!now.isEmpty()) fc.setSelectedFile(new File(now));
+            if (fc.showOpenDialog(dialog) != JFileChooser.APPROVE_OPTION) return;
+            fileField.setText(fc.getSelectedFile().getAbsolutePath());
+        }
+    }
+
+    /** Find-and-replace edits, one a row; always at least one. */
+    private final class ReplaceList {
+
+        final JPanel panel = new JPanel(new BorderLayout(0, Ui.px(6)));
+        private final JPanel rows = new JPanel();
+        private final List<JComponent[]> items = new ArrayList<>();
+        private final Runnable changed;
+
+        ReplaceList(Runnable changed) {
+            this.changed = changed;
+            rows.setLayout(new BoxLayout(rows, BoxLayout.Y_AXIS));
+            rows.setOpaque(false);
+            panel.setOpaque(false);
+            panel.add(rows, BorderLayout.CENTER);
+            panel.add(flow(addRowButton(() -> add("", "", false))), BorderLayout.SOUTH);
+            add("", "", false);
+        }
+
+        Body body() {
+            List<Replace> out = new ArrayList<>();
+            for (JComponent[] r : items) {
+                out.add(new Replace(((JTextField) r[0]).getText(), ((JTextField) r[1]).getText(), ((JCheckBox) r[2]).isSelected()));
+            }
+            return Body.replace(out);
+        }
+
+        private void add(String find, String with, boolean regex) {
             JTextField f = field();
             JTextField w = field();
             f.putClientProperty("JTextField.placeholderText", ctx.m("app.rewrite.wizard.find"));
@@ -592,10 +648,10 @@ final class RewriteWizard {
             line.add(row, BorderLayout.CENTER);
             JPanel east = flow(re);
             JButton remove = removeRowButton(() -> {
-                if (replaces.size() <= 1) return;
-                replaces.remove(parts);
-                replaceRows.remove(line);
-                replaceRows.revalidate();
+                if (items.size() <= 1) return;
+                items.remove(parts);
+                rows.remove(line);
+                rows.revalidate();
                 changed.run();
             });
             east.add(remove);
@@ -605,18 +661,10 @@ final class RewriteWizard {
             onChange(f, changed);
             onChange(w, changed);
             re.addActionListener(e -> changed.run());
-            replaces.add(parts);
-            replaceRows.add(line);
-            replaceRows.revalidate();
+            items.add(parts);
+            rows.add(line);
+            rows.revalidate();
             changed.run();
-        }
-
-        private void browse() {
-            JFileChooser fc = new JFileChooser();
-            String now = fileField.getText().strip();
-            if (!now.isEmpty()) fc.setSelectedFile(new File(now));
-            if (fc.showOpenDialog(dialog) != JFileChooser.APPROVE_OPTION) return;
-            fileField.setText(fc.getSelectedFile().getAbsolutePath());
         }
     }
 
@@ -649,7 +697,8 @@ final class RewriteWizard {
     /**
      * Header changes: each row sets a header to a value or removes it. Its templates button fills in
      * an often used one ({@link NewRewriteRule#RESPONSE_TEMPLATES}, {@link NewRewriteRule#REQUEST_TEMPLATES}),
-     * or several at once ({@link NewRewriteRule.Bundle}).
+     * or several at once ({@link NewRewriteRule.Bundle}); without templates there is no such button.
+     * The query parameters of a URL use it too.
      */
     private final class HeaderList {
 
@@ -670,6 +719,10 @@ final class RewriteWizard {
             panel = new JPanel(new BorderLayout(0, Ui.px(6)));
             panel.setOpaque(false);
             panel.add(rows, BorderLayout.CENTER);
+            if (templates.get().isEmpty()) {
+                panel.add(flow(addRowButton(this::addRow)), BorderLayout.SOUTH);
+                return;
+            }
             JButton[] menuButton = {null};
             menuButton[0] = Ui.secondary(ctx.m("app.rewrite.wizard.templates"), "chevron-down", () -> showTemplates(menuButton[0]));
             panel.add(flow(addRowButton(this::addRow), menuButton[0]), BorderLayout.SOUTH);

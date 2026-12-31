@@ -44,7 +44,9 @@ public final class ChromeLauncher {
     private static final long PROCESS_LIST_TIMEOUT_S = 20;
     /** Chrome's main executable on Linux (the packages' install folder), as {@code ps} shows it. */
     private static final String LINUX_CHROME = "/opt/google/chrome/chrome";
-    private static final Pattern UDD = Pattern.compile("--user-data-dir=(?:\"([^\"]*)\"|(\\S+))");
+    private static final String UDD = "--user-data-dir=";
+    /** What may follow the profile's path where {@code ps} shows the arguments unquoted: the end, another flag or a URL. */
+    private static final Pattern AFTER_UDD = Pattern.compile("^/*(?:$| +(?:-|[a-z]+:))");
     private static final Pattern ENV = Pattern.compile("%([A-Za-z0-9_()]+)%");
 
     private ChromeLauncher() {}
@@ -212,20 +214,35 @@ public final class ChromeLauncher {
         for (String[] p : processes()) {
             String cmd = p[1];
             if (cmd.contains("--type=")) continue;
-            Matcher m = UDD.matcher(cmd);
-            String theirs = m.find() ? (m.group(1) != null ? m.group(1) : m.group(2)) : null;
-            if (udd == null ? theirs == null : theirs != null && samePath(udd, theirs)) out.add(Long.parseLong(p[0]));
+            if (onProfile(cmd, udd, WIN)) out.add(Long.parseLong(p[0]));
         }
         return out;
     }
 
-    private static boolean samePath(String a, String b) {
-        String x = normalize(a), y = normalize(b);
-        return WIN ? x.equalsIgnoreCase(y) : x.equals(y);
+    /**
+     * Whether the Chrome started with {@code cmd} runs on the profile {@code udd} (null: the default
+     * profile). The path may hold spaces: Windows then quotes it, or the whole argument (as Java
+     * starts it); {@code ps} shows the arguments joined without quotes, so there the path itself is
+     * looked for.
+     */
+    static boolean onProfile(String cmd, String udd, boolean win) {
+        int at = cmd.indexOf(UDD);
+        if (udd == null || at < 0) return udd == null && at < 0;
+        String mine = normalize(udd, win);
+        if (!win) {
+            String rest = cmd.substring(at + UDD.length());
+            return rest.startsWith(mine) && AFTER_UDD.matcher(rest.substring(mine.length())).find();
+        }
+        List<String> words = split(cmd);
+        if (words == null) return false;
+        for (String w : words) {
+            if (w.startsWith(UDD)) return normalize(w.substring(UDD.length()), true).equalsIgnoreCase(mine);
+        }
+        return false;
     }
 
-    private static String normalize(String p) {
-        String s = WIN ? p.replace('/', '\\') : p;
+    private static String normalize(String p, boolean win) {
+        String s = win ? p.replace('/', '\\') : p;
         while (s.length() > 1 && (s.endsWith("\\") || s.endsWith("/"))) s = s.substring(0, s.length() - 1);
         return s;
     }

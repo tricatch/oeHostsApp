@@ -113,6 +113,12 @@ public final class Rewrite {
                 .append("    method: [").append(method).append("]\n");
         if (body == null) {
             b.append("  # request:\n")
+                    .append("  #   url:\n")
+                    .append("  #     replace:\n")
+                    .append("  #       - { find: \"/v1/\", with: \"/v2/\" }\n")
+                    .append("  #   query:\n")
+                    .append("  #     - \"debug=1\"\n")
+                    .append("  #     - \"--token\"\n")
                     .append("  #   header:\n")
                     .append("  #     - \"X-Debug: 1\"\n")
                     .append("  #     - \"--Cookie\"\n")
@@ -168,6 +174,18 @@ public final class Rewrite {
         Node first = rule.getValue().get(0).getKeyNode();
         int at = first.getStartMark().getIndex();
         return rules.substring(0, at) + "enabled: false\n" + " ".repeat(first.getStartMark().getColumn()) + rules.substring(at);
+    }
+
+    /**
+     * Whether {@code note} ({@code RewriteRules.N_*}, or null) says that a rule could not be carried out
+     * and the client got an error page for it. The other notes are of bodies sent as they were.
+     */
+    public static boolean failed(String note) {
+        return note != null && switch (note) {
+            case RewriteRules.N_URL_FAILED, RewriteRules.N_REPLACE_FAILED, RewriteRules.N_FILE_ACCESS,
+                 RewriteRules.N_FILE_SIZE, RewriteRules.N_FILE_READ -> true;
+            default -> false;
+        };
     }
 
     /**

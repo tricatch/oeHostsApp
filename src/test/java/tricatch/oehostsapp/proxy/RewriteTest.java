@@ -124,4 +124,29 @@ class RewriteTest {
             }
         }
     }
+
+    /** The messages of the failed ones are the ones that speak of a 502: a new note cannot be forgotten. */
+    @Test
+    void aNoteOfAnErrorPage_isToldFromOneOfABodySentAsItWas() throws Exception {
+        Properties p = new Properties();
+        try (InputStream in = RewriteTest.class.getResourceAsStream("/i18n/oehostsapp_en.properties")) {
+            p.load(in);
+        }
+        assertFalse(Rewrite.failed(null));
+        for (Field f : RewriteRules.class.getFields()) {
+            if (!f.getName().startsWith("N_")) continue;
+            String note = (String) f.get(null);
+            assertEquals(p.getProperty("app.rewrite.note." + note).contains("502"), Rewrite.failed(note), note);
+        }
+    }
+
+    @Test
+    void theErrorPageOfABrokenRule_saysWhyInTheClientsLanguage() {
+        var ex = new tricatch.oe.proxy.exception.RewriteFailedException(RewriteRules.N_FILE_READ, List.of("<b>mock</b>"));
+        var errors = new ProxyRuntime.LoggingErrors(null);
+        String ko = errors.rewriteFailed(ex, new tricatch.oe.proxy.spi.ClientHints(null, "ko-KR,ko;q=0.9"));
+        assertTrue(ko.contains("본문 파일을 읽을 수 없어") && ko.contains("&lt;b&gt;mock&lt;/b&gt;"), ko);
+        assertFalse(ko.contains("null") || ko.contains("<b>"), ko);
+        assertTrue(errors.rewriteFailed(ex, tricatch.oe.proxy.spi.ClientHints.NONE).contains("could not be read"));
+    }
 }

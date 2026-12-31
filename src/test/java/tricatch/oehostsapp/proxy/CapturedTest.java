@@ -180,6 +180,10 @@ class CapturedTest {
         Captured post = request("POST", "https://a.test/", "한", "Host: a.test", "Transfer-Encoding: chunked", "Expect: 100-continue");
         assertEquals("POST / HTTP/1.1\r\nHost: a.test\r\nContent-Length: 3\r\nConnection: close\r\n\r\n한",
                 new String(Resend.bytes(post), StandardCharsets.UTF_8));
+        // With a body its headers are the sent ones, but the URL stays the received one: the rules change it again.
+        Captured rewritten = new Captured(false, "POST", "https://a.test/v2?x=1", List.of("POST /v2?x=1 HTTP/1.1", "Host: a.test"),
+                List.of("POST /v1 HTTP/1.1", "Host: a.test"), "b".getBytes(StandardCharsets.UTF_8), null, null, List.of(), null, null, false, 1, 0, 0);
+        assertTrue(new String(Resend.bytes(rewritten), StandardCharsets.UTF_8).startsWith("POST /v1 HTTP/1.1\r\n"));
         assertTrue(post.changesData());
         assertFalse(x.changesData());
     }
